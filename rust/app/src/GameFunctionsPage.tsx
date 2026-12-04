@@ -475,6 +475,11 @@ export default function GameFunctionsPage({
           items={picker.kind === "champion" ? championItems : spellItems}
           selected={picker.selected}
           multiple={picker.multiple}
+          emptyLabel={
+            picker.kind === "champion"
+              ? "英雄数据尚未就绪，请稍后重试或重连客户端"
+              : "技能数据尚未就绪，请稍后重试或重连客户端"
+          }
           onConfirm={picker.onConfirm}
           onClose={() => setPicker(null)}
         />

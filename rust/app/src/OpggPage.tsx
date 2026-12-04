@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { friendlyError } from "./errors";
 import {
@@ -16,7 +16,9 @@ import {
   tokens,
 } from "@fluentui/react-components";
 import { ArrowClockwiseRegular } from "@fluentui/react-icons";
-import { AssetImage } from "./AssetImage";
+import { AssetImage, resetAssetFailures } from "./AssetImage";
+import { augmentLabel, championLabel } from "./format";
+import { useCatalogRefresh } from "./useCatalogRefresh";
 
 interface OpggEntry {
   championId?: number;
@@ -33,6 +35,15 @@ interface OpggEntry {
 interface TierPayload {
   data: Record<string, OpggEntry[]> | OpggEntry[];
   version?: string | null;
+}
+
+interface BuildRequest {
+  region: string;
+  mode: string;
+  tier: string;
+  championId: number;
+  position: string;
+  name: string;
 }
 
 interface OpggItemEntry {
@@ -278,8 +289,14 @@ export default function OpggPage({
   const [buildName, setBuildName] = useState("");
   const [buildLoading, setBuildLoading] = useState(false);
   const [buildError, setBuildError] = useState("");
+  const [catalogEpoch, setCatalogEpoch] = useState(0);
+  const lastBuild = useRef<BuildRequest | null>(null);
+  const buildVisible = useRef(false);
+  const loadToken = useRef(0);
+  const buildToken = useRef(0);
 
   const load = useCallback(async () => {
+    const token = ++loadToken.current;
     setLoading(true);
     setError("");
     try {
@@ -288,14 +305,16 @@ export default function OpggPage({
         mode,
         tier,
       });
+      if (token !== loadToken.current) return;
       setPayload(data);
     } catch (cause) {
+      if (token !== loadToken.current) return;
       setPayload(null);
       setError(
         friendlyError(cause, "加载 OP.GG 数据失败，请稍后重试。"),
       );
     } finally {
-      setLoading(false);
+      if (token === loadToken.current) setLoading(false);
     }
   }, [region, mode, tier]);
 
@@ -304,35 +323,88 @@ export default function OpggPage({
     void load();
   }, [connected, load]);
 
+  // Switching filters invalidates any open build detail; catalog refreshes
+  // (catalogEpoch) intentionally do not trigger this reset.
+  useEffect(() => {
+    buildToken.current += 1;
+    lastBuild.current = null;
+    buildVisible.current = false;
+    setBuild(null);
+    setBuildError("");
+    setBuildLoading(false);
+  }, [region, mode, tier, position]);
+
   const entries = useMemo(() => {
     if (!payload) return [];
     if (Array.isArray(payload.data)) return payload.data;
     return payload.data[position] ?? [];
   }, [payload, position]);
 
+  const fetchBuild = useCallback(
+    async (request: BuildRequest, showSpinner: boolean) => {
+      const token = ++buildToken.current;
+      if (showSpinner) {
+        setBuildLoading(true);
+        setBuildError("");
+      }
+      setBuildName(request.name);
+      try {
+        const result = await invoke<BuildPayload>("opgg_champion_build", {
+          region: request.region,
+          mode: request.mode,
+          tier: request.tier,
+          championId: request.championId,
+          position: request.mode === "ranked" ? request.position : "none",
+        });
+        if (token !== buildToken.current) return;
+        buildVisible.current = true;
+        setBuild(result);
+        setBuildError("");
+      } catch (cause) {
+        if (token !== buildToken.current) return;
+        const message =
+          !showSpinner && buildVisible.current
+            ? "刷新出装失败，正在显示上次结果"
+            : "获取出装数据失败，请稍后重试。";
+        setBuildError(friendlyError(cause, message));
+        if (showSpinner) {
+          buildVisible.current = false;
+          lastBuild.current = null;
+          setBuild(null);
+        }
+      } finally {
+        if (token === buildToken.current) setBuildLoading(false);
+      }
+    },
+    [],
+  );
+
   async function openBuild(entry: OpggEntry) {
     if (!entry.championId) return;
-    setBuildLoading(true);
-    setBuildError("");
-    setBuildName(entry.name ?? "");
-    try {
-      const result = await invoke<BuildPayload>("opgg_champion_build", {
-        region,
-        mode,
-        tier,
-        championId: entry.championId,
-        position: mode === "ranked" ? position : "none",
-      });
-      setBuild(result);
-    } catch (cause) {
-      setBuild(null);
-      setBuildError(
-        friendlyError(cause, "获取出装数据失败，请稍后重试。"),
-      );
-    } finally {
-      setBuildLoading(false);
-    }
+    const request: BuildRequest = {
+      region,
+      mode,
+      tier,
+      championId: entry.championId,
+      position,
+      name: championLabel(entry.name),
+    };
+    lastBuild.current = request;
+    await fetchBuild(request, true);
   }
+
+  // The backend replaces the OP.GG service before emitting catalog://refreshed,
+  // so reloading here resolves previously unresolved names/markers.
+  const reloadAfterCatalog = useCallback(async () => {
+    resetAssetFailures();
+    setCatalogEpoch((value) => value + 1);
+    await load();
+    const request = lastBuild.current;
+    if (!request) return;
+    await fetchBuild(request, false);
+  }, [fetchBuild, load]);
+
+  useCatalogRefresh(reloadAfterCatalog);
 
   return (
     <div className={styles.page}>
@@ -430,7 +502,7 @@ export default function OpggPage({
           <div className={styles.buildHeader}>
             <div>
               <Text weight="semibold" size={400}>
-                {build.data.summary?.name ?? buildName}
+                {championLabel(build.data.summary?.name ?? buildName)}
               </Text>
               {build.data.summary && (
                 <Caption1 className={styles.muted}>
@@ -441,7 +513,17 @@ export default function OpggPage({
                 </Caption1>
               )}
             </div>
-            <Button appearance="subtle" onClick={() => setBuild(null)}>
+            <Button
+              appearance="subtle"
+              onClick={() => {
+                buildToken.current += 1;
+                lastBuild.current = null;
+                buildVisible.current = false;
+                setBuild(null);
+                setBuildError("");
+                setBuildLoading(false);
+              }}
+            >
               收起
             </Button>
           </div>
@@ -459,12 +541,18 @@ export default function OpggPage({
               )
                 .filter(([, items]) => items && items.length > 0)
                 .map(([label, items]) => (
-                  <div className={styles.group} key={label}>
+                  <div className={styles.group} key={`${label}-${catalogEpoch}`}>
                     <Caption1 className={styles.muted}>{label}</Caption1>
                     {items!.slice(0, 3).map((item, index) => (
-                      <div className={styles.icons} key={`${label}-${index}`}>
+                      <div
+                        className={styles.icons}
+                        key={`${label}-${index}-${catalogEpoch}`}
+                      >
                         {(item.icons ?? []).map((icon, iconIndex) => (
-                          <OpggIcon key={`${label}-${index}-${iconIndex}`} spec={icon} />
+                          <OpggIcon
+                            key={`${label}-${index}-${iconIndex}-${catalogEpoch}`}
+                            spec={icon}
+                          />
                         ))}
                         <Caption1 className={styles.muted}>
                           选取 {percentText(item.pickRate)}
@@ -478,7 +566,11 @@ export default function OpggPage({
                   <div className={styles.icons}>
                     <Caption1 className={styles.muted}>后期装</Caption1>
                     {build.data.items.lastItems.map((icon, index) => (
-                      <OpggIcon key={`last-${index}`} spec={icon} size={24} />
+                      <OpggIcon
+                        key={`last-${index}-${catalogEpoch}`}
+                        spec={icon}
+                        size={24}
+                      />
                     ))}
                   </div>
                 )}
@@ -489,10 +581,22 @@ export default function OpggPage({
             <div className={styles.section}>
               <Caption1 className={styles.muted}>符文</Caption1>
               <div className={styles.icons}>
-                <OpggIcon spec={build.data.perks[0].primaryIcon} size={30} />
-                <OpggIcon spec={build.data.perks[0].secondaryIcon} size={24} />
+                <OpggIcon
+                  key={`perk-primary-${catalogEpoch}`}
+                  spec={build.data.perks[0].primaryIcon}
+                  size={30}
+                />
+                <OpggIcon
+                  key={`perk-secondary-${catalogEpoch}`}
+                  spec={build.data.perks[0].secondaryIcon}
+                  size={24}
+                />
                 {(build.data.perks[0].icons ?? []).map((icon, index) => (
-                  <OpggIcon key={`perk-${index}`} spec={icon} size={22} />
+                  <OpggIcon
+                    key={`perk-${index}-${catalogEpoch}`}
+                    spec={icon}
+                    size={22}
+                  />
                 ))}
                 <Caption1 className={styles.muted}>
                   选取 {percentText(build.data.perks[0].pickRate)}
@@ -507,7 +611,11 @@ export default function OpggPage({
                 <Caption1 className={styles.muted}>经典符文</Caption1>
                 <div className={styles.icons}>
                   {build.data.classicRunes[0].runes.map((rune, index) => (
-                    <OpggIcon key={`classic-${index}`} spec={rune.icon} size={24} />
+                    <OpggIcon
+                      key={`classic-${index}-${catalogEpoch}`}
+                      spec={rune.icon}
+                      size={24}
+                    />
                   ))}
                 </div>
               </div>
@@ -532,7 +640,10 @@ export default function OpggPage({
               <Caption1 className={styles.muted}>克制关系</Caption1>
               <div className={styles.icons}>
                 {(build.data.counters.strongAgainst ?? []).slice(0, 6).map((counter) => (
-                  <div key={`strong-${counter.championId}`} title={counter.name}>
+                  <div
+                    key={`strong-${counter.championId}-${catalogEpoch}`}
+                    title={championLabel(counter.name)}
+                  >
                     <AssetImage
                       path={
                         counter.championId
@@ -546,7 +657,10 @@ export default function OpggPage({
               </div>
               <div className={styles.icons}>
                 {(build.data.counters.weakAgainst ?? []).slice(0, 6).map((counter) => (
-                  <div key={`weak-${counter.championId}`} title={counter.name}>
+                  <div
+                    key={`weak-${counter.championId}-${catalogEpoch}`}
+                    title={championLabel(counter.name)}
+                  >
                     <AssetImage
                       path={
                         counter.championId
@@ -567,12 +681,12 @@ export default function OpggPage({
               {(
                 build.data.augments as OpggAugment[][]
               ).map((group, groupIndex) => (
-                <div className={styles.icons} key={`augment-group-${groupIndex}`}>
+                <div className={styles.icons} key={`augment-group-${groupIndex}-${catalogEpoch}`}>
                   {group.slice(0, 4).map((augment) => (
                     <div key={`augment-${groupIndex}-${augment.id}`}>
                       <OpggIcon spec={augment.icon} size={26} />
                       <Caption1 className={styles.muted}>
-                        {augment.name ?? ""}
+                        {augmentLabel(augment.name)}
                       </Caption1>
                     </div>
                   ))}
@@ -587,8 +701,8 @@ export default function OpggPage({
               <div className={styles.icons}>
                 {build.data.synergies.slice(0, 8).map((synergy) => (
                   <div
-                    key={`synergy-${synergy.championId}`}
-                    title={synergy.name}
+                    key={`synergy-${synergy.championId}-${catalogEpoch}`}
+                    title={championLabel(synergy.name)}
                     style={{ textAlign: "center" }}
                   >
                     <AssetImage
@@ -634,7 +748,7 @@ export default function OpggPage({
           {entries.map((entry, index) => (
             <div
               className={styles.row}
-              key={`${entry.championId}-${index}`}
+              key={`${entry.championId}-${index}-${catalogEpoch}`}
               onClick={() => void openBuild(entry)}
             >
               <Caption1>{String(entry.rank ?? index + 1)}</Caption1>
@@ -647,7 +761,7 @@ export default function OpggPage({
                 size={40}
               />
               <div className={styles.name}>
-                <Text weight="semibold">{entry.name ?? "未知英雄"}</Text>
+                <Text weight="semibold">{championLabel(entry.name)}</Text>
                 {entry.tier && (
                   <Badge appearance="tint" color="brand" style={{ marginLeft: 8 }}>
                     {tierText(entry.tier)}

@@ -629,6 +629,7 @@ export default function AuxiliaryPage({
           items={championItems}
           selected={picker.selected}
           multiple={picker.multiple}
+          emptyLabel="英雄数据尚未就绪，请稍后重试或重连客户端"
           onConfirm={picker.onConfirm}
           onClose={() => setPicker(null)}
         />

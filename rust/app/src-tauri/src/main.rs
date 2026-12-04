@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tauri::menu::{MenuBuilder, MenuItemBuilder};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Emitter, LogicalSize, Manager, State};
@@ -18,7 +18,9 @@ use seraphine_core::catalog::{asset_data_url, Catalog};
 use seraphine_core::live::LiveClient;
 use seraphine_core::opgg::OpggService;
 use seraphine_core::writes::WriteService;
-use seraphine_core::{career, AppConfig, AppPaths, ConfigStore, SessionManager, SessionStatus};
+use seraphine_core::{
+    career, AppConfig, AppPaths, ConfigStore, CoreError, SessionManager, SessionStatus,
+};
 use seraphine_platform::{list_league_client_pids, read_process_command_line};
 
 pub(crate) struct AppState {
@@ -33,8 +35,10 @@ pub(crate) struct AppState {
     pub(crate) automation: Mutex<automation::AutomationState>,
     pub(crate) automation_lock: tokio::sync::Mutex<()>,
     assets: tokio::sync::Mutex<HashMap<String, String>>,
+    asset_failures: tokio::sync::Mutex<HashMap<String, Instant>>,
     close_to_tray: AtomicBool,
     reconnect_running: AtomicBool,
+    catalog_refreshing: AtomicBool,
 }
 
 fn detail(error: impl std::fmt::Display) -> String {
@@ -598,15 +602,133 @@ async fn asset(path: String, state: State<'_, AppState>) -> Result<String, Strin
             return Ok(url.clone());
         }
     }
-    let url = asset_data_url(&state.session, &path)
-        .await
-        .map_err(detail)?;
+    let url = match asset_data_url(&state.session, &path).await {
+        Ok(url) => url,
+        Err(error) => {
+            log_asset_failure(&state, &path, &error).await;
+            return Err(detail(error));
+        }
+    };
     let mut cache = state.assets.lock().await;
     if cache.len() >= 512 {
         cache.clear();
     }
-    cache.insert(path, url.clone());
+    cache.insert(path.clone(), url.clone());
+    drop(cache);
+    // A later failure for the same path must warn again.
+    state.asset_failures.lock().await.remove(&path);
     Ok(url)
+}
+
+/// Keeps repeated failures for the same icon from flooding the log when the
+/// web view retries; the first failure per path is a warning, repeats within a
+/// minute drop to debug. The lock is released before writing the log line.
+async fn log_asset_failure(state: &AppState, path: &str, error: &CoreError) {
+    let now = Instant::now();
+    let throttled = {
+        let mut failures = state.asset_failures.lock().await;
+        if failures.len() > 256 {
+            failures.clear();
+        }
+        let throttled = failures
+            .get(path)
+            .is_some_and(|last| now.duration_since(*last) < std::time::Duration::from_secs(60));
+        if !throttled {
+            failures.insert(path.to_string(), now);
+        }
+        throttled
+    };
+    if throttled {
+        log::debug!("asset fetch failed: {path}: {error}");
+    } else {
+        log::warn!("asset fetch failed: {path}: {error}");
+    }
+}
+
+/// Resets the refresh de-duplication flag even when the refresh panics or
+/// returns early.
+struct RefreshGuard<'a>(&'a AtomicBool);
+
+impl Drop for RefreshGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+/// Claims the refresh slot. Returns `None` without touching the flag when a
+/// refresh is already running.
+fn try_acquire(flag: &AtomicBool) -> Option<RefreshGuard<'_>> {
+    if flag.swap(true, Ordering::SeqCst) {
+        None
+    } else {
+        Some(RefreshGuard(flag))
+    }
+}
+
+/// Rebuilds the catalog from the connected client and swaps the OP.GG service
+/// over to it. Returns `true` when the catalog was refreshed.
+///
+/// `epoch` guards against publishing a catalog fetched from a connection that
+/// was already replaced by a reconnect.
+async fn refresh_catalog(handle: &tauri::AppHandle, epoch: u64) -> bool {
+    let state = handle.state::<AppState>();
+    let Some(_guard) = try_acquire(&state.catalog_refreshing) else {
+        return false;
+    };
+    if !state.session.status().await.connected {
+        return false;
+    }
+    let catalog = match Catalog::refresh(&state.session, &state.paths).await {
+        Ok(catalog) => catalog,
+        Err(error) => {
+            log::warn!("catalog refresh failed: {error}");
+            return false;
+        }
+    };
+    let status = state.session.status().await;
+    if !status.connected || status.epoch != epoch {
+        log::debug!("catalog refresh discarded: connection changed during refresh");
+        return false;
+    }
+    let config = state.config.snapshot().await;
+    let proxy = if config.general.enable_opgg_proxy && !config.general.opgg_proxy_addr.is_empty() {
+        Some(config.general.opgg_proxy_addr.clone())
+    } else {
+        None
+    };
+    let service = OpggService::new(proxy.as_deref(), catalog.clone())
+        .or_else(|_| OpggService::new(None, catalog.clone()));
+    let applied = if let Ok(service) = service {
+        // Publish the new catalog and OP.GG service before notifying the web
+        // views so catalog://refreshed listeners always observe fresh data.
+        *state.catalog.write().await = catalog;
+        *state.opgg.write().await = service;
+        let _ = handle.emit("catalog://refreshed", ());
+        true
+    } else {
+        false
+    };
+    applied
+}
+
+/// The session can report "connected" while the client is still starting its
+/// game-data backend, so retry for a few minutes after every connection. The
+/// loop is bound to the connection epoch so a reconnect cannot leave the
+/// previous loop running (and re-emitting) in the background.
+async fn refresh_catalog_with_retry(handle: tauri::AppHandle, epoch: u64) {
+    for attempt in 0..24u32 {
+        if attempt > 0 {
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        }
+        let status = handle.state::<AppState>().session.status().await;
+        if !status.connected || status.epoch != epoch {
+            return;
+        }
+        if refresh_catalog(&handle, epoch).await {
+            return;
+        }
+    }
+    log::warn!("catalog refresh did not succeed after retries");
 }
 
 fn main() {
@@ -665,8 +787,10 @@ fn main() {
             automation: Mutex::new(automation::AutomationState::default()),
             automation_lock: tokio::sync::Mutex::new(()),
             assets: tokio::sync::Mutex::new(HashMap::new()),
+            asset_failures: tokio::sync::Mutex::new(HashMap::new()),
             close_to_tray: AtomicBool::new(startup_config.general.enable_close_to_tray),
             reconnect_running: AtomicBool::new(false),
+            catalog_refreshing: AtomicBool::new(false),
         })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
@@ -732,11 +856,17 @@ fn main() {
                     match &event {
                         seraphine_core::SessionEvent::Connected { info } => {
                             log::info!(
-                                "lcu connected pid={} port={} server={}",
+                                "lcu connected pid={} port={} server={} epoch={}",
                                 info.pid,
                                 info.port,
-                                info.server
+                                info.server,
+                                info.epoch
                             );
+                            let refresh = handle.clone();
+                            let epoch = info.epoch;
+                            tauri::async_runtime::spawn(async move {
+                                refresh_catalog_with_retry(refresh, epoch).await;
+                            });
                         }
                         seraphine_core::SessionEvent::Disconnected { reason } => {
                             log::warn!("lcu disconnected: {reason}");
@@ -916,40 +1046,6 @@ fn main() {
                 }
             });
 
-            let refresh_handle = app.handle().clone();
-            tauri::async_runtime::spawn(async move {
-                for _ in 0..10 {
-                    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-                    let state = refresh_handle.state::<AppState>();
-                    if !state.session.status().await.connected {
-                        continue;
-                    }
-                    let catalog = match Catalog::refresh(&state.session, &state.paths).await {
-                        Ok(catalog) => catalog,
-                        Err(error) => {
-                            log::warn!("catalog refresh failed: {error}");
-                            continue;
-                        }
-                    };
-                    let config = state.config.snapshot().await;
-                    let proxy = if config.general.enable_opgg_proxy
-                        && !config.general.opgg_proxy_addr.is_empty()
-                    {
-                        Some(config.general.opgg_proxy_addr.clone())
-                    } else {
-                        None
-                    };
-                    let service = OpggService::new(proxy.as_deref(), catalog.clone())
-                        .or_else(|_| OpggService::new(None, catalog.clone()));
-                    if let Ok(service) = service {
-                        *state.catalog.write().await = catalog;
-                        *state.opgg.write().await = service;
-                        let _ = refresh_handle.emit("catalog://refreshed", ());
-                        break;
-                    }
-                }
-            });
-
             let aram_handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(std::time::Duration::from_secs(5)).await;
@@ -1054,4 +1150,38 @@ fn main() {
         })
         .run(tauri::generate_context!())
         .expect("error while running Seraphine");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn refresh_guard_releases_the_flag_on_drop() {
+        let flag = AtomicBool::new(true);
+        {
+            let _guard = RefreshGuard(&flag);
+            assert!(flag.load(Ordering::SeqCst));
+        }
+        assert!(!flag.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn try_acquire_rejects_an_active_refresh_without_resetting() {
+        let flag = AtomicBool::new(true);
+        assert!(try_acquire(&flag).is_none());
+        assert!(
+            flag.load(Ordering::SeqCst),
+            "a rejected acquisition must leave the flag owned by the running refresh"
+        );
+    }
+
+    #[test]
+    fn try_acquire_releases_the_flag_on_drop() {
+        let flag = AtomicBool::new(false);
+        let guard = try_acquire(&flag).expect("the flag starts free");
+        assert!(flag.load(Ordering::SeqCst));
+        drop(guard);
+        assert!(!flag.load(Ordering::SeqCst));
+    }
 }

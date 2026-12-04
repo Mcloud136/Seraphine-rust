@@ -75,6 +75,7 @@ export function IconPickerDialog({
   items,
   selected,
   multiple,
+  emptyLabel,
   onConfirm,
   onClose,
 }: {
@@ -83,6 +84,7 @@ export function IconPickerDialog({
   items: PickerItem[];
   selected: number[];
   multiple: boolean;
+  emptyLabel?: string;
   onConfirm: (ids: number[]) => void;
   onClose: () => void;
 }) {
@@ -189,7 +191,11 @@ export function IconPickerDialog({
               ))}
             </div>
             {filtered.length === 0 && (
-              <Caption1 className={styles.muted}>没有匹配项。</Caption1>
+              <Caption1 className={styles.muted}>
+                {items.length === 0 && emptyLabel
+                  ? emptyLabel
+                  : "没有匹配项。"}
+              </Caption1>
             )}
           </DialogContent>
           <DialogActions>

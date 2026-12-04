@@ -316,6 +316,33 @@ mod tests {
         );
     }
 
+    #[test]
+    fn name_markers_stay_unresolved_without_a_catalog() {
+        let catalog = Catalog::empty();
+        let mut value = json!({
+            "name": "@champion_name:202",
+            "nested": ["@augment_name:12"]
+        });
+        resolve_names(&mut value, &catalog);
+        assert_eq!(value["name"], "@champion_name:202");
+        assert_eq!(value["nested"][0], "@augment_name:12");
+    }
+
+    #[test]
+    fn name_markers_use_the_catalog_when_available() {
+        let catalog = Catalog::from_snapshot(json!({
+            "champs": { "202": "烬" },
+            "cherryAugments": { "12": { "nameTRA": "测试强化" } }
+        }));
+        let mut value = json!({
+            "name": "@champion_name:202",
+            "nested": ["@augment_name:12"]
+        });
+        resolve_names(&mut value, &catalog);
+        assert_eq!(value["name"], "烬");
+        assert_eq!(value["nested"][0], "测试强化");
+    }
+
     #[tokio::test]
     #[ignore]
     async fn live_champion_build_returns_sections() {

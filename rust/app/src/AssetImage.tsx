@@ -1,7 +1,16 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { createAssetCache } from "./assetCache";
 
-const cache = new Map<string, string>();
+const assetCache = createAssetCache({
+  fetchAsset: (path) => invoke<string>("asset", { path }),
+});
+
+/// Drops the negative cache and in-flight table so icons retried after a
+/// catalog refresh actually hit the backend again.
+export function resetAssetFailures() {
+  assetCache.reset();
+}
 
 export function AssetImage({
   path,
@@ -19,30 +28,24 @@ export function AssetImage({
   title?: string;
 }) {
   const [url, setUrl] = useState<string | undefined>(() =>
-    path ? cache.get(path) : undefined,
+    path ? assetCache.getCached(path) : undefined,
   );
 
   useEffect(() => {
-    if (!path) {
-      setUrl(undefined);
-      return;
-    }
-    const hit = cache.get(path);
-    if (hit) {
-      setUrl(hit);
+    const cached = path ? assetCache.getCached(path) : undefined;
+    // Clear the previous image immediately when the path changes so a failed
+    // load cannot pair an old picture with a new title.
+    setUrl(cached);
+    if (!path || cached) {
       return;
     }
     let disposed = false;
-    void invoke<string>("asset", { path })
-      .then((value) => {
-        if (cache.size > 600) {
-          const oldest = cache.keys().next().value;
-          if (oldest) cache.delete(oldest);
-        }
-        cache.set(path, value);
+    void assetCache.load(path).then(
+      (value) => {
         if (!disposed) setUrl(value);
-      })
-      .catch(() => undefined);
+      },
+      () => undefined,
+    );
     return () => {
       disposed = true;
     };
