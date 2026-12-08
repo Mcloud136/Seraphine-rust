@@ -61,6 +61,7 @@ interface PlayerPayload {
   hasMore?: boolean;
   rawTotal?: number;
   nextBegin?: number;
+  pageSize?: number;
 }
 
 interface CatalogData {
@@ -302,6 +303,7 @@ export default function SearchPage({
   const searchSeq = useRef(0);
   const detailSeq = useRef(0);
   const cursorRef = useRef(0);
+  const pageSizeRef = useRef(20);
 
   useEffect(() => {
     let disposed = false;
@@ -376,6 +378,8 @@ export default function SearchPage({
       setPlayer(result);
       setHistory(text);
       cursorRef.current = result.nextBegin ?? result.matches.length;
+      const pageSize = result.pageSize ?? result.nextBegin ?? 20;
+      pageSizeRef.current = Math.min(50, Math.max(1, pageSize));
       setHasMore(result.hasMore ?? true);
       void invoke("config_patch", {
         patch: { other: { searchHistory: text } },
@@ -476,6 +480,7 @@ export default function SearchPage({
     }
     if (loadingMore) return;
     setLoadingMore(true);
+    setError("");
     try {
       const page = await invoke<{
         matches: MatchSummary[];
@@ -484,13 +489,14 @@ export default function SearchPage({
       }>("matches_page", {
         puuid,
         begin: cursorRef.current,
-        count: 10,
+        count: pageSizeRef.current,
       });
       const base = player?.matches ?? [];
       const result = mergePage([...base, ...extra], page);
       setExtra(result.merged.slice(base.length));
       cursorRef.current = result.nextCursor;
       setHasMore(result.hasMore);
+      setError("");
     } catch (cause) {
       setError(friendlyError(cause, "加载更多失败，请稍后重试。"));
     } finally {

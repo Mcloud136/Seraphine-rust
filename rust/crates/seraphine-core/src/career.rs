@@ -89,25 +89,43 @@ pub async fn overview_for_puuid(
         None => summoner_by_puuid(session, puuid).await?,
     };
     let ranked = ranked_stats(session, puuid).await.unwrap_or(Value::Null);
-    let history = match_history(session, puuid, 0, limit).await?;
-    let raw_total = history_games(&history).len() as u32;
-    let matches = summarize_history(session, catalog, &history, puuid, limit).await;
+    // SGP keeps much more history than the client; fall back to LCU when it is
+    // unavailable or the account has no SGP summary.
+    let (matches, has_more, raw_total, source) =
+        match sgp_history_page(session, catalog, puuid, 0, limit.saturating_add(1)).await {
+            Ok(page) => {
+                let matches = page
+                    .matches
+                    .into_iter()
+                    .take(limit as usize)
+                    .collect::<Vec<_>>();
+                (matches, page.raw_len > limit, page.raw_len, "sgp")
+            }
+            Err(_) => {
+                let history = match_history(session, puuid, 0, limit).await?;
+                let raw_total = history_games(&history).len() as u32;
+                let matches = summarize_history(session, catalog, &history, puuid, limit).await;
+                (matches, raw_total > limit, raw_total, "lcu")
+            }
+        };
+    log::debug!("overview history source={source} rawLen={raw_total} hasMore={has_more}");
 
     Ok(json!({
         "summoner": summoner,
         "ranked": ranked,
         "matches": matches,
-        "hasMore": raw_total > limit,
+        "hasMore": has_more,
         "rawTotal": raw_total,
         "nextBegin": limit,
+        "pageSize": limit,
     }))
 }
 
 /// Loads one page of games for the search view.
 ///
-/// The window is always grown from index 0 because some clients ignore
-/// `begIndex > 0`; the requested page is sliced locally, so the cursor keeps
-/// advancing regardless of what the client returns for that parameter.
+/// SGP is preferred because it keeps far more history than the client; the LCU
+/// path grows its window from index 0 and slices locally, so it keeps working
+/// even when the client ignores `begIndex > 0`.
 pub async fn matches_page(
     session: &SessionManager,
     catalog: &Catalog,
@@ -121,34 +139,59 @@ pub async fn matches_page(
     }
     const MAX_PAGE_BEGIN: u32 = 1000;
     let begin = begin.min(MAX_PAGE_BEGIN);
-    let count = count.clamp(1, 20);
-    let end = begin.saturating_add(count - 1);
-    // The client treats endIndex as inclusive, so probing end+1 tells us
-    // whether another screen exists after this page.
-    let request_end = end.saturating_add(1);
-    let history = match_history(session, puuid, 0, request_end).await?;
-    let (slice, next_begin, raw_total, has_more) = page_from_history(&history, begin, count);
-    let matches = summarize_games(session, catalog, &slice, puuid).await;
-    let first = slice
-        .first()
-        .and_then(|game| game.get("gameId"))
-        .cloned()
-        .unwrap_or(Value::Null);
-    let last = slice
-        .last()
-        .and_then(|game| game.get("gameId"))
-        .cloned()
-        .unwrap_or(Value::Null);
-    log::debug!(
-        "matches_page begin={begin} end={end} requestEnd={request_end} rawLen={raw_total} first={first} last={last} summarized={} nextBegin={next_begin} hasMore={has_more}",
-        matches.len()
-    );
-    Ok(json!({
-        "matches": matches,
-        "nextBegin": next_begin,
-        "rawTotal": raw_total,
-        "hasMore": has_more,
-    }))
+    let count = count.clamp(1, 50);
+    match sgp_history_page(session, catalog, puuid, begin, count).await {
+        Ok(page) => {
+            let raw_total = begin.saturating_add(page.raw_len);
+            log::debug!(
+                "matches_page begin={begin} count={count} source=sgp rawLen={} summarized={} nextBegin={} hasMore={}",
+                page.raw_len,
+                page.matches.len(),
+                page.next_begin,
+                page.has_more
+            );
+            Ok(json!({
+                "matches": page.matches,
+                "nextBegin": page.next_begin,
+                "rawTotal": raw_total,
+                "hasMore": page.has_more,
+                "pageSize": count,
+                "source": "sgp",
+            }))
+        }
+        Err(_) => {
+            let end = begin.saturating_add(count - 1);
+            // The client treats endIndex as inclusive, so probing end+1 tells us
+            // whether another screen exists after this page.
+            let request_end = end.saturating_add(1);
+            let history = match_history(session, puuid, 0, request_end).await?;
+            let (slice, next_begin, raw_total, has_more) =
+                page_from_history(&history, begin, count);
+            let matches = summarize_games(session, catalog, &slice, puuid).await;
+            let first = slice
+                .first()
+                .and_then(|game| game.get("gameId"))
+                .cloned()
+                .unwrap_or(Value::Null);
+            let last = slice
+                .last()
+                .and_then(|game| game.get("gameId"))
+                .cloned()
+                .unwrap_or(Value::Null);
+            log::debug!(
+                "matches_page begin={begin} count={count} source=lcu requestEnd={request_end} rawLen={raw_total} first={first} last={last} summarized={} nextBegin={next_begin} hasMore={has_more}",
+                matches.len()
+            );
+            Ok(json!({
+                "matches": matches,
+                "nextBegin": next_begin,
+                "rawTotal": raw_total,
+                "hasMore": has_more,
+                "pageSize": count,
+                "source": "lcu",
+            }))
+        }
+    }
 }
 
 /// Extracts the raw game list from a match-history payload.
@@ -188,6 +231,140 @@ fn page_slice(all: &[Value], begin: u32, count: u32) -> (Vec<Value>, u32, u32, b
 fn page_from_history(history: &Value, begin: u32, count: u32) -> (Vec<Value>, u32, u32, bool) {
     let all = history_games(history);
     page_slice(&all, begin, count)
+}
+
+struct SgpPage {
+    matches: Vec<Value>,
+    raw_len: u32,
+    next_begin: u32,
+    has_more: bool,
+}
+
+/// Extracts the SGP SUMMARY games, accepting both `{games:[…]}` and
+/// `{data:{games:[…]}}` response shapes.
+fn sgp_games(value: &Value) -> Vec<Value> {
+    value
+        .get("data")
+        .and_then(|data| data.get("games"))
+        .or_else(|| value.get("games"))
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// Page bounds for an SGP response that includes one probe entry.
+fn sgp_page_bounds(start: u32, count: u32, raw_len: u32) -> (u32, u32, bool) {
+    let count = count.clamp(1, 50);
+    let display = count.min(raw_len);
+    (display, start.saturating_add(display), raw_len > count)
+}
+
+/// Maps SGP SUMMARY entries to the same fields the search list consumes.
+fn summarize_sgp_entries(entries: &[Value], puuid: &str, catalog: &Catalog) -> Vec<Value> {
+    entries
+        .iter()
+        .filter_map(|entry| {
+            let game = entry.get("json").unwrap_or(entry);
+            // Entries without this participant (e.g. a data-source mismatch)
+            // would only produce zero-value rows; omit them instead.
+            let me = game
+                .get("participants")
+                .and_then(Value::as_array)
+                .and_then(|participants| {
+                    participants.iter().find(|participant| {
+                        participant.get("puuid").and_then(Value::as_str) == Some(puuid)
+                    })
+                })?;
+            let queue_id = game.get("queueId").and_then(Value::as_u64).unwrap_or(0);
+            let queue_name = catalog
+                .queue_name(queue_id)
+                .map(str::to_string)
+                .or_else(|| {
+                    game.get("gameMode")
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                })
+                .unwrap_or_else(|| format!("Queue {queue_id}"));
+            let champion_id = me.get("championId").and_then(Value::as_u64).unwrap_or(0);
+            let champion_name = catalog
+                .champion_name(champion_id)
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("#{champion_id}"));
+            Some(json!({
+                "gameId": game.get("gameId").and_then(Value::as_u64).unwrap_or(0),
+                "queueId": queue_id,
+                "queueName": queue_name,
+                "gameMode": game.get("gameMode").and_then(Value::as_str).unwrap_or(""),
+                "gameCreation": game.get("gameCreation").and_then(Value::as_u64).unwrap_or(0),
+                "gameDuration": game.get("gameDuration").and_then(Value::as_u64).unwrap_or(0),
+                "championId": champion_id,
+                "championName": champion_name,
+                "win": me.get("win").and_then(Value::as_bool).unwrap_or(false),
+                "kills": me.get("kills").and_then(Value::as_u64).unwrap_or(0),
+                "deaths": me.get("deaths").and_then(Value::as_u64).unwrap_or(0),
+                "assists": me.get("assists").and_then(Value::as_u64).unwrap_or(0),
+            }))
+        })
+        .collect()
+}
+
+/// Loads one SGP SUMMARY page. `start == 0` with no games means SGP has no
+/// history for this account, which the caller treats as "fall back to LCU";
+/// later empty pages are honest end-of-history pages.
+async fn sgp_history_page(
+    session: &SessionManager,
+    catalog: &Catalog,
+    puuid: &str,
+    start: u32,
+    count: u32,
+) -> Result<SgpPage, CoreError> {
+    let puuid = puuid.trim();
+    if puuid.is_empty() {
+        return Err(CoreError::InvalidParams("puuid is empty".into()));
+    }
+    const MAX_SGP_START: u32 = 1000;
+    let start = start.min(MAX_SGP_START);
+    let count = count.clamp(1, 50);
+    let requested = count.saturating_add(1);
+    let path = format!("/match-history-query/v1/products/lol/player/{puuid}/SUMMARY");
+    let params = json!({ "startIndex": start, "count": requested });
+    let mut entries = sgp_games(&session.sgp_get(&path, Some(params.clone())).await?);
+    // A short or empty page can be a transient data-source wobble; retry the
+    // same window once and keep whichever answer is longer. Never loop further.
+    let mut retried = false;
+    if (entries.len() as u32) < requested {
+        retried = true;
+        if let Ok(data) = session.sgp_get(&path, Some(params)).await {
+            let second = sgp_games(&data);
+            if second.len() > entries.len() {
+                entries = second;
+            }
+        }
+    }
+    if entries.is_empty() {
+        if start == 0 {
+            return Err(CoreError::InvalidState("sgp history is unavailable".into()));
+        }
+        return Ok(SgpPage {
+            matches: Vec::new(),
+            raw_len: 0,
+            next_begin: start,
+            has_more: false,
+        });
+    }
+    let raw_len = entries.len() as u32;
+    let (display_len, next_begin, has_more) = sgp_page_bounds(start, count, raw_len);
+    let matches = summarize_sgp_entries(&entries[..display_len as usize], puuid, catalog);
+    log::debug!(
+        "sgp_history_page start={start} count={count} rawLen={raw_len} summarized={} nextBegin={next_begin} hasMore={has_more} retried={retried}",
+        matches.len()
+    );
+    Ok(SgpPage {
+        matches,
+        raw_len,
+        next_begin,
+        has_more,
+    })
 }
 
 async fn summarize_history(
@@ -521,5 +698,113 @@ mod tests {
         assert_eq!(next_begin, 3);
         assert_eq!(raw_total, 5);
         assert!(has_more);
+    }
+
+    #[test]
+    fn summarize_sgp_entries_maps_participant_fields() {
+        let entries = vec![
+            json!({
+                "json": {
+                    "gameId": 11,
+                    "queueId": 420,
+                    "gameMode": "CLASSIC",
+                    "gameCreation": 1_700_000_000_000u64,
+                    "gameDuration": 1800,
+                    "participants": [
+                        { "puuid": "p1", "championId": 1, "win": true, "kills": 5, "deaths": 2, "assists": 10 },
+                        { "puuid": "p2", "championId": 9, "win": false, "kills": 1, "deaths": 8, "assists": 3 }
+                    ]
+                }
+            }),
+            json!({
+                "gameId": 12,
+                "queueId": 450,
+                "gameMode": "ARAM",
+                "gameCreation": 1_700_000_100_000u64,
+                "gameDuration": 900,
+                "participants": [
+                    { "puuid": "p2", "championId": 9, "win": false, "kills": 1, "deaths": 8, "assists": 3 },
+                    { "puuid": "p1", "championId": 2, "win": false, "kills": 2, "deaths": 4, "assists": 6 }
+                ]
+            }),
+        ];
+        let summaries = summarize_sgp_entries(&entries, "p1", &Catalog::empty());
+        assert_eq!(summaries.len(), 2);
+        assert_eq!(summaries[0]["gameId"], 11);
+        assert_eq!(summaries[0]["queueId"], 420);
+        assert_eq!(summaries[0]["queueName"], "CLASSIC");
+        assert_eq!(summaries[0]["championId"], 1);
+        assert_eq!(summaries[0]["championName"], "#1");
+        assert_eq!(summaries[0]["win"], true);
+        assert_eq!(summaries[0]["kills"], 5);
+        assert_eq!(summaries[0]["deaths"], 2);
+        assert_eq!(summaries[0]["assists"], 10);
+        assert_eq!(summaries[1]["gameId"], 12);
+        assert_eq!(summaries[1]["queueName"], "ARAM");
+        assert_eq!(summaries[1]["championId"], 2);
+        assert_eq!(summaries[1]["win"], false);
+        assert_eq!(summaries[1]["kills"], 2);
+        assert_eq!(summaries[1]["deaths"], 4);
+        assert_eq!(summaries[1]["assists"], 6);
+    }
+
+    #[test]
+    fn summarize_sgp_entries_skips_entries_without_the_participant() {
+        let entries = vec![
+            json!({ "json": { "gameId": 1, "participants": [
+                { "puuid": "p1", "championId": 1, "win": true, "kills": 1, "deaths": 2, "assists": 3 }
+            ] } }),
+            json!({ "json": { "gameId": 2, "participants": [
+                { "puuid": "p2", "championId": 9, "win": false, "kills": 0, "deaths": 0, "assists": 0 }
+            ] } }),
+        ];
+        let summaries = summarize_sgp_entries(&entries, "p1", &Catalog::empty());
+        assert_eq!(summaries.len(), 1);
+        assert_eq!(summaries[0]["gameId"], 1);
+        assert_eq!(summaries[0]["championId"], 1);
+    }
+
+    #[test]
+    fn sgp_page_bounds_uses_the_probe_entry_for_has_more() {
+        // count=20 requested, 21 entries returned (one probe entry).
+        let (display, next_begin, has_more) = sgp_page_bounds(0, 20, 21);
+        assert_eq!(display, 20);
+        assert_eq!(next_begin, 20);
+        assert!(has_more);
+
+        // Exactly one page, no probe slot.
+        let (display, next_begin, has_more) = sgp_page_bounds(20, 20, 20);
+        assert_eq!(display, 20);
+        assert_eq!(next_begin, 40);
+        assert!(!has_more);
+
+        // Short page.
+        let (display, next_begin, has_more) = sgp_page_bounds(0, 20, 7);
+        assert_eq!(display, 7);
+        assert_eq!(next_begin, 7);
+        assert!(!has_more);
+
+        // Empty page past the start.
+        let (display, next_begin, has_more) = sgp_page_bounds(40, 20, 0);
+        assert_eq!(display, 0);
+        assert_eq!(next_begin, 40);
+        assert!(!has_more);
+    }
+
+    #[test]
+    fn sgp_page_bounds_clamps_the_page_size_to_fifty() {
+        let (display, next_begin, has_more) = sgp_page_bounds(10, 99, 60);
+        assert_eq!(display, 50);
+        assert_eq!(next_begin, 60);
+        assert!(has_more);
+    }
+
+    #[test]
+    fn sgp_games_accepts_both_response_shapes() {
+        let wrapped = json!({ "data": { "games": [{ "json": { "gameId": 1 } }] } });
+        let flat = json!({ "games": [{ "gameId": 2 }] });
+        assert_eq!(sgp_games(&wrapped).len(), 1);
+        assert_eq!(sgp_games(&flat).len(), 1);
+        assert!(sgp_games(&json!({})).is_empty());
     }
 }

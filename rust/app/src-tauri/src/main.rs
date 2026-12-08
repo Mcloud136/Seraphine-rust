@@ -335,6 +335,7 @@ async fn matches_page(
     begin: u32,
     count: u32,
 ) -> Result<Value, String> {
+    let count = count.clamp(1, 50);
     let catalog = state.catalog.read().await.clone();
     career::matches_page(&state.session, &catalog, &puuid, begin, count)
         .await
