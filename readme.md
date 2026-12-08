@@ -1,6 +1,6 @@
 # Seraphine Rust
 
-简体中文 · Windows 10/11 x64 · v2.0.6
+简体中文 · Windows 10/11 x64 · v2.0.7
 
 Seraphine Rust 是英雄联盟战绩查询与辅助工具的 Rust/Tauri 重写版：保留原有查询、对局信息、OP.GG、云顶之弈、ARAM 与自动化能力，同时把启动、主进程占用、写操作可靠性和国内下载/更新体验整体重做。
 
@@ -77,16 +77,16 @@ Seraphine Rust 是英雄联盟战绩查询与辅助工具的 Rust/Tauri 重写�
 
 | 渠道 | 安装包 | 说明 |
 | --- | --- | --- |
-| Gitee（推荐国内） | [SeraphineRust-2.0.6-setup-zh.exe](https://gitee.com/wxbns/seraphine-rust/releases/download/v2.0.6/SeraphineRust-2.0.6-setup-zh.exe) | 全中文 Inno Setup 向导，适合首次安装 |
-| Gitee | [v2.0.6 Release](https://gitee.com/wxbns/seraphine-rust/releases/tag/v2.0.6) | 中文包、NSIS、签名与 ARAM 数据 |
-| GitHub | [Seraphine.Rust_2.0.6_x64-setup.exe](https://github.com/Mcloud136/Seraphine-rust/releases/download/v2.0.6/Seraphine.Rust_2.0.6_x64-setup.exe) | NSIS 自动更新包，与更新器下载的是同一个 |
-| GitHub | [v2.0.6 Release](https://github.com/Mcloud136/Seraphine-rust/releases/tag/v2.0.6) | 全部构建产物与源码 |
+| Gitee（推荐国内） | [SeraphineRust-2.0.7-setup-zh.exe](https://gitee.com/wxbns/seraphine-rust/releases/download/v2.0.7/SeraphineRust-2.0.7-setup-zh.exe) | 全中文 Inno Setup 向导，适合首次安装 |
+| Gitee | [v2.0.7 Release](https://gitee.com/wxbns/seraphine-rust/releases/tag/v2.0.7) | 中文包、NSIS、签名与 ARAM 数据 |
+| GitHub | [Seraphine.Rust_2.0.7_x64-setup.exe](https://github.com/Mcloud136/Seraphine-rust/releases/download/v2.0.7/Seraphine.Rust_2.0.7_x64-setup.exe) | NSIS 自动更新包，与更新器下载的是同一个 |
+| GitHub | [v2.0.7 Release](https://github.com/Mcloud136/Seraphine-rust/releases/tag/v2.0.7) | 全部构建产物与源码 |
 
 安装前请确认已安装 **Microsoft Edge WebView2 Runtime**（Windows 10/11 通常已自带）。两种安装包统一安装到：
 
 - `%LOCALAPPDATA%\Seraphine Rust`
 
-2.0.2 的中文安装包曾使用 `%LOCALAPPDATA%\Programs\Seraphine Rust`；升级到 2.0.6 前请先卸载旧中文版一次，安装向导也会检测并提示。用户数据位于 `%LOCALAPPDATA%\Seraphine` 与 `%APPDATA%\Seraphine`；卸载程序不会删除这些数据。
+2.0.2 的中文安装包曾使用 `%LOCALAPPDATA%\Programs\Seraphine Rust`；升级到 2.0.7 前请先卸载旧中文版一次，安装向导也会检测并提示。用户数据位于 `%LOCALAPPDATA%\Seraphine` 与 `%APPDATA%\Seraphine`；卸载程序不会删除这些数据。
 
 ## 更新机制
 
@@ -126,7 +126,7 @@ cargo test --release --workspace
 
 ```text
 cd ..
-set SERAPHINE_INSTALLER_VERSION=2.0.6
+set SERAPHINE_INSTALLER_VERSION=2.0.7
 "C:\Program Files\Inno Setup 7\ISCC.exe" installer\seraphine-rust.iss
 ```
 
