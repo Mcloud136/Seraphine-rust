@@ -327,6 +327,13 @@ export default function App() {
     null,
   );
   const searchNonce = useRef(0);
+  const contentRef = useRef<HTMLElement | null>(null);
+
+  // Keep each tab at the top: the content area is the scroll container, so
+  // switching from a scrolled page would otherwise open the next tab mid-page.
+  useEffect(() => {
+    contentRef.current?.scrollTo({ top: 0 });
+  }, [tab]);
 
   const openSearch = useCallback(
     (request: { query: string; gameId?: number }) => {
@@ -717,7 +724,7 @@ export default function App() {
             )}
           </nav>
 
-          <main className={styles.content}>
+          <main ref={contentRef} className={styles.content}>
             {error && (
               <MessageBar intent="error" style={{ marginBottom: 16 }}>
                 <MessageBarBody>{error}</MessageBarBody>

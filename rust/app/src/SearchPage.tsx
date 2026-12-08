@@ -18,6 +18,7 @@ import {
 } from "@fluentui/react-components";
 import { AssetImage } from "./AssetImage";
 import { formatDuration, formatTime, rankText, winRate } from "./format";
+import { mergePage } from "./mergePage";
 import { friendlyError } from "./errors";
 import { useCatalogRefresh } from "./useCatalogRefresh";
 
@@ -57,6 +58,9 @@ interface PlayerPayload {
   summoner: Summoner;
   ranked: { queueMap?: Record<string, RankedEntry> } | null;
   matches: MatchSummary[];
+  hasMore?: boolean;
+  rawTotal?: number;
+  nextBegin?: number;
 }
 
 interface CatalogData {
@@ -297,6 +301,7 @@ export default function SearchPage({
   const [history, setHistory] = useState("");
   const searchSeq = useRef(0);
   const detailSeq = useRef(0);
+  const cursorRef = useRef(0);
 
   useEffect(() => {
     let disposed = false;
@@ -361,6 +366,7 @@ export default function SearchPage({
     setExtra([]);
     setHasMore(true);
     setFilter("all");
+    cursorRef.current = 0;
     void loadCatalog();
     try {
       const result = await invoke<PlayerPayload>("player_overview", {
@@ -369,6 +375,8 @@ export default function SearchPage({
       if (seq !== searchSeq.current) return;
       setPlayer(result);
       setHistory(text);
+      cursorRef.current = result.nextBegin ?? result.matches.length;
+      setHasMore(result.hasMore ?? true);
       void invoke("config_patch", {
         patch: { other: { searchHistory: text } },
       }).catch(() => undefined);
@@ -462,16 +470,27 @@ export default function SearchPage({
   }
 
   async function loadMore() {
-    if (!puuid || loadingMore) return;
+    if (!puuid) {
+      setError("当前没有可查询的玩家，请先搜索。");
+      return;
+    }
+    if (loadingMore) return;
     setLoadingMore(true);
     try {
-      const begin = matches.length;
-      const page = await invoke<{ matches: MatchSummary[]; hasMore: boolean }>(
-        "matches_page",
-        { puuid, begin, end: begin + 9 },
-      );
-      setExtra((previous) => [...previous, ...page.matches]);
-      setHasMore(page.hasMore && page.matches.length > 0);
+      const page = await invoke<{
+        matches: MatchSummary[];
+        hasMore?: boolean;
+        nextBegin?: number;
+      }>("matches_page", {
+        puuid,
+        begin: cursorRef.current,
+        count: 10,
+      });
+      const base = player?.matches ?? [];
+      const result = mergePage([...base, ...extra], page);
+      setExtra(result.merged.slice(base.length));
+      cursorRef.current = result.nextCursor;
+      setHasMore(result.hasMore);
     } catch (cause) {
       setError(friendlyError(cause, "加载更多失败，请稍后重试。"));
     } finally {
@@ -673,11 +692,14 @@ export default function SearchPage({
               {hasMore && filter === "all" && (
                 <Button
                   appearance="subtle"
-                  disabled={loadingMore}
+                  disabled={loadingMore || !puuid}
                   onClick={() => void loadMore()}
                 >
                   {loadingMore ? "加载中…" : "加载更多"}
                 </Button>
+              )}
+              {!hasMore && filter === "all" && matches.length > 0 && (
+                <Caption1 className={styles.muted}>没有更多对局</Caption1>
               )}
             </div>
 

@@ -36,11 +36,6 @@ const useStyles = makeStyles({
     alignItems: "center",
     justifyContent: "space-between",
     gap: "12px",
-    position: "sticky",
-    top: 0,
-    zIndex: 2,
-    padding: "4px 0 8px",
-    backgroundColor: tokens.colorNeutralBackground1,
   },
   grid: {
     display: "block",

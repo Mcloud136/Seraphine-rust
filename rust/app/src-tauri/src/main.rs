@@ -333,10 +333,10 @@ async fn matches_page(
     state: State<'_, AppState>,
     puuid: String,
     begin: u32,
-    end: u32,
+    count: u32,
 ) -> Result<Value, String> {
     let catalog = state.catalog.read().await.clone();
-    career::matches_page(&state.session, &catalog, &puuid, begin, end)
+    career::matches_page(&state.session, &catalog, &puuid, begin, count)
         .await
         .map_err(detail)
 }
