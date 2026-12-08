@@ -319,6 +319,7 @@ export default function App() {
   const [icons, setIcons] = useState<Record<number, string>>({});
   const [profileIcon, setProfileIcon] = useState("");
   const [error, setError] = useState("");
+  const [repairBusy, setRepairBusy] = useState(false);
   const [tab, setTab] = useState("home");
   const [connecting, setConnecting] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
@@ -635,14 +636,35 @@ export default function App() {
                 shape="circular"
                 className={styles.actionRound}
                 icon={<WrenchRegular />}
-                title="修复客户端窗口"
-                aria-label="修复客户端窗口"
+                title="一键修复客户端（窗口 + 无限加载）"
+                aria-label="一键修复客户端（窗口 + 无限加载）"
+                disabled={repairBusy}
                 onClick={() => {
-                  void invoke("fix_client_window").catch((cause) =>
-                    setError(
-                      friendlyError(cause, "操作失败，请稍后重试。"),
-                    ),
-                  );
+                  if (repairBusy) return;
+                  setRepairBusy(true);
+                  void invoke<{ launched?: boolean; playAgain?: string }>(
+                    "repair_client",
+                    {
+                      operationId: crypto.randomUUID(),
+                    },
+                  )
+                    .then((result) => {
+                      if (result?.launched === false) {
+                        const message =
+                          result.playAgain === "ok"
+                            ? "已返回大厅；窗口修复未启动（需要管理员权限）。"
+                            : result.playAgain === "failed"
+                              ? "返回大厅失败；窗口修复未启动（需要管理员权限）。"
+                              : "当前阶段未执行返回大厅；窗口修复未启动（需要管理员权限）。";
+                        setError(message);
+                      }
+                    })
+                    .catch((cause) =>
+                      setError(
+                        friendlyError(cause, "操作失败，请稍后重试。"),
+                      ),
+                    )
+                    .finally(() => setRepairBusy(false));
                 }}
               />
               <Button

@@ -397,6 +397,80 @@ async fn fix_client_window(state: State<'_, AppState>) -> Result<Value, String> 
     Ok(json!({ "launched": true, "zoom": zoom }))
 }
 
+/// Game-flow phases where "play again" is safe: the client is showing the
+/// post-game screens. Other phases only get the window fix so a stuck queue,
+/// champ select or running game is never disturbed.
+fn play_again_allowed(phase: &str) -> bool {
+    matches!(phase, "EndOfGame" | "PreEndOfGame" | "WaitingForStats")
+}
+
+/// One-click repair: leave a stuck post-game screen via play-again, then run
+/// the elevated window fixer. A missing lobby/game (404/409) is expected and
+/// must not prevent the window repair.
+#[tauri::command]
+async fn repair_client(operation_id: String, state: State<'_, AppState>) -> Result<Value, String> {
+    let status = state.session.status().await;
+    let phase = if status.connected {
+        state
+            .session
+            .lcu_get_fresh("/lol-gameflow/v1/gameflow-phase")
+            .await
+            .ok()
+            .and_then(|value| value.as_str().map(str::to_string))
+            .unwrap_or_default()
+    } else {
+        String::new()
+    };
+    let play_again = if status.connected && play_again_allowed(&phase) {
+        match state
+            .writes
+            .execute(&operation_id, "POST", "/lol-lobby/v2/play-again", None)
+            .await
+        {
+            Ok(_) => "ok",
+            Err(CoreError::NotConnected) => "skipped",
+            Err(error) => {
+                log::warn!("repair client play-again failed: {error}");
+                "failed"
+            }
+        }
+    } else {
+        let reason = if status.connected {
+            "phase-not-post-game"
+        } else {
+            "not-connected"
+        };
+        log::info!("repair client: play-again skipped: reason={reason} phase={phase:?}");
+        "skipped"
+    };
+    let zoom = state
+        .session
+        .lcu_get_fresh("/riotclient/zoom-scale")
+        .await
+        .ok()
+        .and_then(|value| value.as_f64())
+        .unwrap_or(1.0);
+    log::info!("repair client: phase={phase} play_again={play_again} zoom={zoom}");
+    match window_fix::launch_elevated(zoom) {
+        Ok(()) => Ok(json!({
+            "playAgain": play_again,
+            "phase": phase,
+            "zoom": zoom,
+            "launched": true
+        })),
+        Err(error) => {
+            log::warn!("repair client window fix not launched: {error}");
+            Ok(json!({
+                "playAgain": play_again,
+                "phase": phase,
+                "zoom": zoom,
+                "launched": false,
+                "windowError": error
+            }))
+        }
+    }
+}
+
 #[tauri::command]
 fn persisted_settings_path(state: &AppState) -> Option<std::path::PathBuf> {
     let config = state.config.peek()?;
@@ -833,6 +907,7 @@ fn main() {
             champselect_state,
             live_game,
             fix_client_window,
+            repair_client,
             lock_config_state,
             set_lock_config,
             auxiliary_read,
@@ -1183,5 +1258,28 @@ mod tests {
         assert!(flag.load(Ordering::SeqCst));
         drop(guard);
         assert!(!flag.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn play_again_allowed_covers_only_post_game_phases() {
+        for phase in ["EndOfGame", "PreEndOfGame", "WaitingForStats"] {
+            assert!(play_again_allowed(phase), "{phase} should allow play-again");
+        }
+        for phase in [
+            "",
+            "None",
+            "Lobby",
+            "Matchmaking",
+            "ReadyCheck",
+            "ChampSelect",
+            "GameStart",
+            "InProgress",
+            "Reconnect",
+        ] {
+            assert!(
+                !play_again_allowed(phase),
+                "{phase} must not send play-again"
+            );
+        }
     }
 }

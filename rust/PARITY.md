@@ -17,6 +17,7 @@
 | 自动接受对局 | tools.py | partial | 事件驱动 + 3 次重试（400ms，独立操作 id）；真实 ReadyCheck 均返回 500 且重查已 resolved，缺“无人手动点击”的通过证据 |
 | 英雄选择写操作（禁用/选用/交换/自动） | tools.py / sidecar | done | 2026-11-27 真机征召：技能 4/14、ban 安妮、pick 艾希并锁定；ban 需 BAN_PICK 首秒两步 PATCH（PLANNING 写入被客户端丢弃）；每局 nonce 防跨局守卫碰撞 |
 | 辅助工具（在线状态/背景/段位/代币/观战等） | auxiliary_interface.py | done | 在线状态/可用性/头像/背景/段位展示/观战/重连/重启/代币/徽章/锁定配置（可逆）已接入；窗口修复 2026-11-27 真机：1920×1080 → 1280×720 并居中 |
+| 返回大厅 / 修复无限加载 | main_window.py `__onFixLCUButtonClicked` / connector.py | partial | `POST /lol-lobby/v2/play-again` 已加入写允许列表（固定端点），与窗口修复合并为侧边栏一键按钮；play-again 仅在 `EndOfGame`/`PreEndOfGame`/`WaitingForStats` 阶段触发，`None`/`Lobby`/匹配/选人/对局/重连阶段跳过、只修窗口；未连接时跳过，404/409 仅记日志；UAC 取消返回 `launched=false` 给前端提示；真机 play-again 成功路径待验 |
 | ARAM 加成展示 | aram.py / game_info | done | 本地数据 + 对局信息展示；真机大乱斗待验 |
 | ARAM 远端更新 | aram_data.py | done | 校验/节流/原子替换/手动按钮；CI 生成已改为 Rust CLI（`rust/tools/aram-data`，与 Python 生成器逐字段一致）并发布到固定标签 `aram-data-latest`（sha256 校验通过）；应用侧真机热更新已通过（16.22.1→16.23.1）。feed 默认指向本仓库 `aram-data-latest`，可在设置中覆盖 |
 | OP.GG 榜单/出装/符文/图标 | opgg.py / opgg_window.py | done | 真机韩服榜单与出装、符文、竞技场强化 |

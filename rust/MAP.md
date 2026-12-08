@@ -38,7 +38,7 @@
 | W2-1 | 对局信息页：己方/敌方、召唤师技能、符文、战绩 | in progress（SGP+LCU 数据与 UI 已完成，待选人/对局真机验证） |
 | W2-2 | 英雄选择/BP：禁用/选用、交换、自动化（写守卫默认关） | in progress（自动禁用/选用/技能/交易/接受对局已实现；选人真机验证待做） |
 | W2-3 | ARAM 加成展示与本地/远端数据更新 | in progress（本地展示与远端更新/校验/节流已实现；尚未配置真实 feed 做真机验证） |
-| W2-4 | 游戏内信息条、窗口修复工具 | in progress（Live Client Data 实时卡已接入；窗口修复工具待做） |
+| W2-4 | 游戏内信息条、窗口修复工具 | in progress（Live Client Data 实时卡已接入；窗口修复 2026-11-27 真机通过，已与返回大厅/修复无限加载 `POST /lol-lobby/v2/play-again` 合并为一键修复；play-again 仅在 `EndOfGame`/`PreEndOfGame`/`WaitingForStats` 触发，`None`/`Lobby`/匹配/选人/对局/重连阶段跳过、只修窗口；真机待验） |
 
 ### Wave 3 — OP.GG
 

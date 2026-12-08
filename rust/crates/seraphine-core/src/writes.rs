@@ -331,6 +331,7 @@ fn allowed(method: &str, path: &str) -> bool {
         ("POST", "/riotclient/kill-and-restart-ux")
         | ("POST", "/lol-matchmaking/v1/ready-check/accept")
         | ("POST", "/lol-gameflow/v1/reconnect")
+        | ("POST", "/lol-lobby/v2/play-again")
         | ("POST", "/lol-spectator/v1/spectate/launch")
         | ("POST", "/lol-summoner/v1/current-summoner/summoner-profile")
         | ("POST", "/lol-challenges/v1/update-player-preferences/")
@@ -381,6 +382,7 @@ mod tests {
     #[test]
     fn allowlist_covers_only_expected_writes() {
         assert!(allowed("POST", "/lol-matchmaking/v1/ready-check/accept"));
+        assert!(allowed("POST", "/lol-lobby/v2/play-again"));
         assert!(allowed("PATCH", "/lol-champ-select/v1/session/actions/42"));
         assert!(allowed(
             "PATCH",
@@ -402,6 +404,10 @@ mod tests {
             "POST",
             "/lol-summoner/v1/current-summoner/summoner-profile/extra"
         ));
+        assert!(!allowed("POST", "/lol-lobby/v2/play-again/extra"));
+        assert!(!allowed("POST", "/lol-lobby/v2/play-again/"));
+        assert!(!allowed("GET", "/lol-lobby/v2/play-again"));
+        assert!(!allowed("PUT", "/lol-lobby/v2/play-again"));
         assert!(!allowed("DELETE", "/lol-champ-select/v1/session"));
         assert!(!allowed("GET", "/lol-chat/v1/me"));
         assert!(!allowed("PUT", "/lol-chat/v1/me/../other"));
