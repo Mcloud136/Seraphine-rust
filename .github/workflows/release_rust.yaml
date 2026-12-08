@@ -59,6 +59,10 @@ jobs:
         working-directory: rust/app
         run: npm ci
 
+      - name: Run frontend tests
+        working-directory: rust/app
+        run: npm test
+
       - name: Build signed installer
         working-directory: rust/app
         shell: bash
