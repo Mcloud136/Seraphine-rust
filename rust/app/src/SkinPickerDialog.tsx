@@ -35,7 +35,7 @@ const useStyles = makeStyles({
   tile: {
     padding: 0,
     border: "2px solid transparent",
-    borderRadius: "8px",
+    borderRadius: "10px",
     background: "transparent",
     cursor: "pointer",
     display: "flex",

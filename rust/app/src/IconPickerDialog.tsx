@@ -46,12 +46,12 @@ const useStyles = makeStyles({
     overflowY: "auto",
     padding: "4px",
     border: `1px solid ${tokens.colorNeutralStroke2}`,
-    borderRadius: "8px",
+    borderRadius: "10px",
   },
   pick: {
     padding: 0,
     border: "2px solid transparent",
-    borderRadius: "8px",
+    borderRadius: "10px",
     background: "transparent",
     cursor: "pointer",
     display: "grid",
@@ -59,7 +59,7 @@ const useStyles = makeStyles({
   },
   picked: {
     padding: 0,
-    borderRadius: "8px",
+    borderRadius: "10px",
     cursor: "pointer",
     display: "grid",
     placeItems: "center",
@@ -186,6 +186,7 @@ export function IconPickerDialog({
                     size={40}
                     radius={6}
                     title={item.name}
+                    fallbackLabel={item.name}
                   />
                 </button>
               ))}

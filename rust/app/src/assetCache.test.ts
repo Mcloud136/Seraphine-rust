@@ -94,6 +94,43 @@ describe("createAssetCache", () => {
     await expect(fresh).resolves.toBe("data:image/png;base64,cc");
   });
 
+  it("evicts the least recently used entry when the byte budget is exceeded", async () => {
+    // Every payload is 72 characters, so two fit in a 200-byte budget and a
+    // third one forces an eviction.
+    const payload = (path: string) => `data:,${path}${"x".repeat(60)}`;
+    const fetchAsset = vi.fn(async (path: string) => payload(path));
+    const cache = createAssetCache({ fetchAsset, maxBytes: 200 });
+
+    await cache.load("/a.png");
+    await cache.load("/b.png");
+    expect(cache.size()).toBe(2);
+    expect(cache.byteSize()).toBe(payload("/a.png").length * 2);
+
+    // Touching /a.png makes /b.png the least recently used entry.
+    await cache.load("/a.png");
+    await cache.load("/c.png");
+
+    expect(cache.size()).toBe(2);
+    expect(cache.byteSize()).toBeLessThanOrEqual(200);
+    expect(cache.getCached("/b.png")).toBeUndefined();
+    expect(cache.getCached("/a.png")).toBeDefined();
+    expect(cache.getCached("/c.png")).toBeDefined();
+  });
+
+  it("keeps the byte total equal to the cached payloads", async () => {
+    const fetchAsset = vi.fn(async (path: string) => `data:,${path.repeat(10)}`);
+    const cache = createAssetCache({ fetchAsset });
+
+    await cache.load("/a.png");
+    await cache.load("/b.png");
+
+    expect(cache.size()).toBe(2);
+    expect(cache.byteSize()).toBe(
+      (cache.getCached("/a.png") ?? "").length +
+        (cache.getCached("/b.png") ?? "").length,
+    );
+  });
+
   it("serves repeated loads from the success cache", async () => {
     const fetchAsset = vi.fn(async () => "data:image/png;base64,dd");
     const cache = createAssetCache({ fetchAsset });

@@ -100,3 +100,19 @@ __pycache__/
 
 # Inno Setup output
 /installer/Output/
+
+# Theme artwork cache (never committed; default lives in %LOCALAPPDATA%)
+/rust/app/.theme-assets/
+theme-assets/
+
+# Design / test evidence screenshots (never committed)
+/docs/design/*.png
+/docs/test-evidence/*.png
+
+# Theme artwork shipped with the installer (never committed)
+# The directory itself is tracked through an empty `.gitkeep` so a clean
+# checkout (CI) can still resolve the bundle resource path; the artwork files
+# stay ignored.
+/rust/app/src-tauri/resources/theme-assets/*
+!/rust/app/src-tauri/resources/theme-assets/
+!/rust/app/src-tauri/resources/theme-assets/.gitkeep

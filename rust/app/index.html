@@ -7,6 +7,22 @@
   </head>
   <body>
     <div id="root"></div>
+    <script>
+      // First paint uses the cached skin so a non-default skin does not flash
+      // the default one before the configuration is read.
+      var canvas = { miku: "#edfbf8", gwen: "#fdedf2", star: "#f4f0ff", grok: "#f6f2ea", bat: "#14111f" };
+      var skin = "miku";
+      try {
+        var cached = window.localStorage.getItem("seraphine.skin");
+        if (cached === "gwen" || cached === "star" || cached === "grok" || cached === "bat") skin = cached;
+      } catch (error) {
+        skin = "miku";
+      }
+      document.documentElement.dataset.skin = skin;
+      // Paint the skin canvas before React mounts so there is no white frame.
+      document.documentElement.style.background = canvas[skin];
+      document.body.style.background = canvas[skin];
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

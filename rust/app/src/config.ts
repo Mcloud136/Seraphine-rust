@@ -64,6 +64,8 @@ export interface FunctionConfig {
 
 export interface PersonalizationConfig {
   [key: string]: unknown;
+  /** `system` (default) honours `prefers-reduced-motion`; `always` keeps the in-app animations running. */
+  animationMode: string;
   darkDeathsNumberColor: string;
   dpiScale: string;
   language: string;
@@ -80,6 +82,10 @@ export interface ThemeConfig {
   fontFamilies: string[];
   themeColor: string;
   themeMode: string;
+  /** Active character theme skin; absent in old configs (falls back to miku). */
+  skin?: string;
+  /** Whether themed artwork is shown; absent in old configs (defaults to true). */
+  showArt?: boolean;
 }
 
 export interface AppConfig {

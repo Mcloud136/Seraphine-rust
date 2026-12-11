@@ -64,7 +64,8 @@ const useStyles = makeStyles({
   card: {
     padding: "10px 12px",
     borderRadius: "10px",
-    background: tokens.colorNeutralBackground2,
+    background: "var(--s-surface-glass)",
+    backdropFilter: "blur(10px)",
     border: `1px solid ${tokens.colorNeutralStroke2}`,
     display: "flex",
     flexDirection: "column",
@@ -83,7 +84,7 @@ const useStyles = makeStyles({
   },
   units: { display: "flex", gap: "3px", flexWrap: "wrap" },
   unit: {
-    borderRadius: "5px",
+    borderRadius: "6px",
     border: "2px solid transparent",
   },
   muted: { color: tokens.colorNeutralForeground3 },
@@ -105,13 +106,13 @@ function placementColor(placement: number): "success" | "danger" | "warning" {
 function tierColor(tier: number): string {
   switch (tier) {
     case 1:
-      return "#9aa4af";
+      return "var(--s-tier-1)";
     case 2:
-      return "#2fb67c";
+      return "var(--s-tier-2)";
     case 3:
-      return "#3d8fd8";
+      return "var(--s-tier-3)";
     case 4:
-      return "#b45cf0";
+      return "var(--s-tier-4)";
     default:
       return "transparent";
   }

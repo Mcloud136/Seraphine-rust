@@ -4,7 +4,7 @@ mod automation;
 mod window_fix;
 
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -37,8 +37,23 @@ pub(crate) struct AppState {
     assets: tokio::sync::Mutex<HashMap<String, String>>,
     asset_failures: tokio::sync::Mutex<HashMap<String, Instant>>,
     close_to_tray: AtomicBool,
+    /// Coordinates the "flush the settings before closing" handshake.
+    close_flush: CloseFlush,
     reconnect_running: AtomicBool,
     catalog_refreshing: AtomicBool,
+}
+
+/// Two-pass close handshake. The first `CloseRequested` asks the web view to
+/// write its pending settings; the second one (after the acknowledgement or the
+/// timeout) performs the real close or tray hide.
+#[derive(Default)]
+struct CloseFlush {
+    /// A handshake is running.
+    waiting: AtomicBool,
+    /// The frontend acknowledged, or the timeout fired.
+    flushed: AtomicBool,
+    /// Invalidates timeouts that belong to an older handshake.
+    generation: std::sync::atomic::AtomicU64,
 }
 
 fn detail(error: impl std::fmt::Display) -> String {
@@ -49,6 +64,9 @@ struct FileLogger {
     file: Mutex<std::fs::File>,
 }
 
+/// Set only while the panic hook logs, so that path can use `try_lock`.
+static PANIC_LOGGING: AtomicBool = AtomicBool::new(false);
+
 impl log::Log for FileLogger {
     fn enabled(&self, metadata: &log::Metadata) -> bool {
         metadata.level() <= log::max_level()
@@ -58,8 +76,20 @@ impl log::Log for FileLogger {
         if !self.enabled(record.metadata()) {
             return;
         }
-        let Ok(mut file) = self.file.lock() else {
-            return;
+        // Normal operation takes the blocking lock, so concurrent lines are
+        // never dropped. The panic hook uses `try_lock`: a panic raised while
+        // the file mutex is held would otherwise deadlock, and losing one line
+        // is far better than a frozen process.
+        let mut file = if PANIC_LOGGING.load(Ordering::SeqCst) {
+            match self.file.try_lock() {
+                Ok(file) => file,
+                Err(_) => return,
+            }
+        } else {
+            match self.file.lock() {
+                Ok(file) => file,
+                Err(_) => return,
+            }
         };
         let _ = writeln!(
             file,
@@ -75,9 +105,345 @@ impl log::Log for FileLogger {
     fn flush(&self) {}
 }
 
+fn log_level_filter(level: i64) -> log::LevelFilter {
+    if level <= 10 {
+        log::LevelFilter::Debug
+    } else if level <= 20 {
+        log::LevelFilter::Info
+    } else {
+        log::LevelFilter::Warn
+    }
+}
+
+/// Startup diagnostics are written at warn level on purpose: the shipped
+/// default log level is 40 (warn), so info-level notes would never reach the
+/// log file on the very machine that needs them.
+fn startup_log(message: impl AsRef<str>) {
+    log::warn!("[startup] {}", message.as_ref());
+}
+
+/// Last-resort feedback when the application cannot open a window: a process
+/// that stays alive without a window tells the user nothing at all.
+#[cfg(windows)]
+fn show_native_message(message: &str) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
+    let text: Vec<u16> = message.encode_utf16().chain(std::iter::once(0)).collect();
+    let title: Vec<u16> = "Seraphine 启动失败"
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    // SAFETY: both buffers are NUL terminated and outlive the call.
+    unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            text.as_ptr(),
+            title.as_ptr(),
+            MB_ICONERROR | MB_OK,
+        );
+    }
+}
+
+#[cfg(not(windows))]
+fn show_native_message(message: &str) {
+    eprintln!("{message}");
+}
+
+/// Yes/No dialog; `true` when the user picked "是".
+#[cfg(windows)]
+fn show_native_question(message: &str) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        MessageBoxW, IDYES, MB_ICONWARNING, MB_YESNO,
+    };
+    let text: Vec<u16> = message.encode_utf16().chain(std::iter::once(0)).collect();
+    let title: Vec<u16> = "Seraphine"
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    // SAFETY: both buffers are NUL terminated and outlive the call.
+    let answer = unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            text.as_ptr(),
+            title.as_ptr(),
+            MB_ICONWARNING | MB_YESNO,
+        )
+    };
+    answer == IDYES
+}
+
+#[cfg(not(windows))]
+fn show_native_question(message: &str) -> bool {
+    eprintln!("{message}");
+    false
+}
+
+/// Opens a URL in the default browser; failures are ignored on purpose.
+#[cfg(windows)]
+fn open_url(url: &str) {
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let file: Vec<u16> = url.encode_utf16().chain(std::iter::once(0)).collect();
+    let verb: Vec<u16> = "open".encode_utf16().chain(std::iter::once(0)).collect();
+    // SAFETY: both buffers are NUL terminated; the remaining arguments are
+    // optional and may be null.
+    unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            verb.as_ptr(),
+            file.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL as i32,
+        );
+    }
+}
+
+#[cfg(not(windows))]
+fn open_url(url: &str) {
+    eprintln!("{url}");
+}
+
+/// Official download page for the WebView2 runtime (the Evergreen standalone
+/// installer is offered there for x86/x64/ARM64).
+const WEBVIEW2_DOWNLOAD_URL: &str = "https://developer.microsoft.com/microsoft-edge/webview2/";
+
+/// What one detection path found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Webview2Probe {
+    /// A version string was reported.
+    Version(String),
+    /// The path ran and reported that nothing is installed.
+    NotInstalled,
+    /// The path could not answer (error, timeout, missing loader).
+    Unavailable,
+}
+
+/// The combined verdict. `Unknown` must never block start-up: a fixed runtime,
+/// a policy-stripped registry or a transient loader failure would otherwise
+/// kick out users who do have a runtime.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Webview2State {
+    Present(String),
+    Missing,
+    Unknown,
+}
+
+fn usable_version(version: &str) -> Option<&str> {
+    let version = version.trim();
+    (!version.is_empty() && version != "0.0.0.0").then_some(version)
+}
+
+/// Combines the two detection paths. A usable version from either wins; an
+/// explicit "not installed" or a blank / `0.0.0.0` version means the runtime
+/// is missing; anything else is unknown and must not stop the application.
+fn webview2_state(api: Webview2Probe, registry: Webview2Probe) -> Webview2State {
+    for probe in [&api, &registry] {
+        if let Webview2Probe::Version(version) = probe {
+            if let Some(version) = usable_version(version) {
+                return Webview2State::Present(version.to_string());
+            }
+        }
+    }
+    if matches!(api, Webview2Probe::NotInstalled) || matches!(registry, Webview2Probe::NotInstalled)
+    {
+        return Webview2State::Missing;
+    }
+    for probe in [&api, &registry] {
+        if let Webview2Probe::Version(version) = probe {
+            if usable_version(version).is_none() {
+                return Webview2State::Missing;
+            }
+        }
+    }
+    Webview2State::Unknown
+}
+
+/// The authoritative loader API, run on its own thread so a hung loader can
+/// never block start-up. Two seconds is far longer than a healthy call needs.
+#[cfg(windows)]
+fn webview2_probe_from_api() -> Webview2Probe {
+    use webview2_com::Microsoft::Web::WebView2::Win32::GetAvailableCoreWebView2BrowserVersionString;
+    use windows_core::{PCWSTR, PWSTR};
+
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut version = PWSTR::null();
+        // SAFETY: both arguments are valid for the call; the returned buffer
+        // is owned by the thread and released below.
+        let outcome =
+            unsafe { GetAvailableCoreWebView2BrowserVersionString(PCWSTR::null(), &mut version) };
+        if outcome.is_err() {
+            let _ = sender.send(Webview2Probe::Unavailable);
+            return;
+        }
+        if version.is_null() {
+            // The API ran and reported that nothing is installed.
+            let _ = sender.send(Webview2Probe::NotInstalled);
+            return;
+        }
+        let pointer = version.as_ptr();
+        let mut length = 0usize;
+        // SAFETY: the API returns a NUL terminated wide string.
+        while unsafe { *pointer.add(length) } != 0 {
+            length += 1;
+        }
+        let text = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(pointer, length) });
+        // SAFETY: the buffer came from the loader API, which allocates it with
+        // CoTaskMemAlloc.
+        unsafe {
+            windows_sys::Win32::System::Com::CoTaskMemFree(pointer as *const _);
+        }
+        let _ = sender.send(Webview2Probe::Version(text.trim().to_string()));
+    });
+    receiver
+        .recv_timeout(std::time::Duration::from_secs(2))
+        .unwrap_or(Webview2Probe::Unavailable)
+}
+
+#[cfg(not(windows))]
+fn webview2_probe_from_api() -> Webview2Probe {
+    Webview2Probe::Version("not applicable".to_string())
+}
+
+/// `pv` of one EdgeUpdate client key: absent key means "not installed", a
+/// read error means the path could not answer.
+#[cfg(windows)]
+fn webview2_registry_pv(
+    root: windows_sys::Win32::System::Registry::HKEY,
+    subkey: &str,
+) -> Webview2Probe {
+    use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
+    use windows_sys::Win32::System::Registry::{
+        RegCloseKey, RegOpenKeyExW, RegQueryValueExW, KEY_READ,
+    };
+
+    let subkey: Vec<u16> = subkey.encode_utf16().chain(std::iter::once(0)).collect();
+    let value: Vec<u16> = "pv".encode_utf16().chain(std::iter::once(0)).collect();
+    let mut key: windows_sys::Win32::System::Registry::HKEY = std::ptr::null_mut();
+    // SAFETY: the buffers are NUL terminated and outlive the calls.
+    let opened = unsafe { RegOpenKeyExW(root, subkey.as_ptr(), 0, KEY_READ, &mut key) };
+    if opened == ERROR_FILE_NOT_FOUND {
+        // Microsoft documents a missing key as "runtime not installed".
+        return Webview2Probe::NotInstalled;
+    }
+    if opened != ERROR_SUCCESS {
+        return Webview2Probe::Unavailable;
+    }
+    let mut buffer = [0u16; 64];
+    let mut size = (buffer.len() * 2) as u32;
+    let mut kind: u32 = 0;
+    // SAFETY: `size` describes `buffer`, which is valid for the call.
+    let queried = unsafe {
+        RegQueryValueExW(
+            key,
+            value.as_ptr(),
+            std::ptr::null_mut(),
+            &mut kind,
+            buffer.as_mut_ptr() as *mut u8,
+            &mut size,
+        )
+    };
+    unsafe { RegCloseKey(key) };
+    if queried == ERROR_FILE_NOT_FOUND {
+        return Webview2Probe::NotInstalled;
+    }
+    if queried != ERROR_SUCCESS {
+        return Webview2Probe::Unavailable;
+    }
+    let length = (size as usize / 2).saturating_sub(1).min(buffer.len());
+    Webview2Probe::Version(
+        String::from_utf16_lossy(&buffer[..length])
+            .trim()
+            .to_string(),
+    )
+}
+
+/// Registry fallback, using the locations Microsoft documents for 64-bit
+/// Windows (plus the 32-bit HKLM path for completeness). A usable version
+/// anywhere wins; otherwise the most definite answer is kept.
+#[cfg(windows)]
+fn webview2_probe_from_registry() -> Webview2Probe {
+    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+
+    const GUID: &str = "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
+    let candidates = [
+        (
+            HKEY_LOCAL_MACHINE,
+            format!("SOFTWARE\\WOW6432Node\\Microsoft\\EdgeUpdate\\Clients\\{GUID}"),
+        ),
+        (
+            HKEY_LOCAL_MACHINE,
+            format!("SOFTWARE\\Microsoft\\EdgeUpdate\\Clients\\{GUID}"),
+        ),
+        (
+            HKEY_CURRENT_USER,
+            format!("Software\\Microsoft\\EdgeUpdate\\Clients\\{GUID}"),
+        ),
+    ];
+    let mut best = Webview2Probe::Unavailable;
+    for (root, subkey) in candidates {
+        match webview2_registry_pv(root, &subkey) {
+            Webview2Probe::Version(version) if usable_version(&version).is_some() => {
+                return Webview2Probe::Version(version);
+            }
+            Webview2Probe::NotInstalled => best = Webview2Probe::NotInstalled,
+            _ => {}
+        }
+    }
+    best
+}
+
+#[cfg(not(windows))]
+fn webview2_probe_from_registry() -> Webview2Probe {
+    Webview2Probe::Unavailable
+}
+
+/// The combined detection verdict.
+fn webview2_runtime_state() -> Webview2State {
+    webview2_state(webview2_probe_from_api(), webview2_probe_from_registry())
+}
+
+/// Tells the user the runtime is missing, optionally opens the download page,
+/// and exits non-zero — never a silent start without a window.
+fn prompt_missing_webview2() -> ! {
+    startup_log(format!(
+        "webview2 runtime missing and the window could not be created (download page: {WEBVIEW2_DOWNLOAD_URL})"
+    ));
+    let message = format!(
+        "未检测到 Microsoft Edge WebView2 运行时。\n\n本应用需要它才能显示界面。\n\n点击“是”打开下载页面，或手动前往：\n{WEBVIEW2_DOWNLOAD_URL}\n\n日志：{}",
+        log_path()
+    );
+    if show_native_question(&message) {
+        open_url(WEBVIEW2_DOWNLOAD_URL);
+    }
+    log::error!("[startup] webview2 runtime missing; exiting");
+    std::process::exit(2);
+}
+
+/// Reports an unrecoverable start-up failure visibly and exits non-zero.
+fn fatal(message: impl AsRef<str>) -> ! {
+    let message = message.as_ref();
+    log::error!("[startup] fatal: {message}");
+    show_native_message(&format!(
+        "{message}\n\n详细信息请查看日志：%LOCALAPPDATA%\\Seraphine\\app\\log\\seraphine.log"
+    ));
+    std::process::exit(1);
+}
+
+/// Log file path, published for the panic hook and the failure message box.
+static LOG_PATH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+fn log_path() -> &'static str {
+    LOG_PATH
+        .get()
+        .map(String::as_str)
+        .unwrap_or("seraphine.log")
+}
+
 fn init_logger(paths: &AppPaths, level: i64) {
     let _ = paths.ensure();
     let path = paths.log_dir().join("seraphine.log");
+    let _ = LOG_PATH.set(path.display().to_string());
     if std::fs::metadata(&path).is_ok_and(|metadata| metadata.len() > 5 * 1024 * 1024) {
         let _ = std::fs::rename(&path, paths.log_dir().join("seraphine.log.1"));
     }
@@ -93,19 +459,27 @@ fn init_logger(paths: &AppPaths, level: i64) {
     };
     let logger: &'static FileLogger = Box::leak(Box::new(logger));
     if log::set_logger(logger).is_ok() {
-        let level = if level <= 10 {
-            log::LevelFilter::Debug
-        } else if level <= 20 {
-            log::LevelFilter::Info
-        } else {
-            log::LevelFilter::Warn
-        };
-        log::set_max_level(level);
+        log::set_max_level(log_level_filter(level));
     }
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
+        // The logger never blocks (see `FileLogger`), so a panic raised while
+        // the file mutex is held cannot deadlock the hook; the line is flushed
+        // before the dialog opens.
+        PANIC_LOGGING.store(true, Ordering::SeqCst);
         log::error!("panic: {info}");
+        PANIC_LOGGING.store(false, Ordering::SeqCst);
         default_hook(info);
+        // A panic on another machine must not be invisible: say what happened
+        // and where the log is.
+        show_native_message(&format!(
+            "Seraphine 启动失败（内部错误）。
+
+日志：{}
+
+请把该日志文件发回以定位问题。",
+            log_path()
+        ));
     }));
 }
 
@@ -130,18 +504,172 @@ fn persist_window_size(handle: tauri::AppHandle, scale: f64, width: u32, height:
     });
 }
 
+/// Canvas colour of the active skin, used as the window/webview background so
+/// the window is not white between creation and the first page paint.
+/// `None` keeps the transparent/Mica path for the future "no skin" mode.
+fn skin_window_color(config: &AppConfig) -> Option<tauri::window::Color> {
+    if config.theme.skin.eq_ignore_ascii_case("none") {
+        return None;
+    }
+    let (r, g, b) = match config.theme.skin.to_ascii_lowercase().as_str() {
+        "gwen" => (0xFD, 0xED, 0xF2),
+        "star" => (0xF4, 0xF0, 0xFF),
+        "grok" => (0xF6, 0xF2, 0xEA),
+        "bat" => (0x14, 0x11, 0x1F),
+        _ => (0xED, 0xFB, 0xF8),
+    };
+    Some(tauri::window::Color(r, g, b, 0xFF))
+}
+
+/// Canvas colour for a window created at start-up.
+///
+/// `config` is the snapshot taken before the builder exists, so the window
+/// never depends on a lock another thread may hold: `ConfigStore::peek` is a
+/// `try_read` and silently yields `None` while a writer holds the lock, which
+/// would leave the window white for the whole cold start.
+///
+/// A configuration that could not be read falls back to the default miku
+/// canvas colour — a window that cannot know its skin must still not start
+/// white. `skin == "none"` still returns `None`, keeping the transparent path.
+fn startup_window_color(config: Option<&AppConfig>) -> Option<tauri::window::Color> {
+    match config {
+        Some(config) => skin_window_color(config),
+        None => Some(tauri::window::Color(0xED, 0xFB, 0xF8, 0xFF)),
+    }
+}
+
+/// Copies the bundled theme artwork into the state directory when the local
+/// cache does not have it yet.
+///
+/// A fresh install has no cache, so without this the sidebar and the home page
+/// would fall back to the procedural placeholder. Existing files are never
+/// overwritten, so a machine that already has a cache keeps it byte for byte,
+/// and running it again is a no-op. The caller must only invoke this while
+/// 「主题立绘」 is on: a disabled theme must not touch the resource directory.
+///
+/// Every step is best effort: a missing resource directory, a read-only target,
+/// an over-long path or a full disk only produces a log line, never a panic and
+/// never a blocked start-up.
+fn seed_theme_assets(app: &tauri::AppHandle, state_root: &std::path::Path) {
+    let source = match app
+        .path()
+        .resolve("theme-assets", tauri::path::BaseDirectory::Resource)
+    {
+        Ok(path) => path,
+        Err(error) => {
+            startup_log(format!(
+                "bundled artwork: resource path unresolved ({error})"
+            ));
+            return;
+        }
+    };
+    startup_log(format!("bundled artwork: {}", source.display()));
+    if !source.is_dir() {
+        startup_log("bundled artwork: resource directory missing, nothing to seed");
+        return;
+    }
+    let target = state_root.join("theme-assets");
+    let mut report = SeedReport::default();
+    copy_missing(&source, &target, &mut report);
+    startup_log(format!(
+        "artwork seeding: {} copied, {} already present, {} failed{}",
+        report.copied,
+        report.skipped,
+        report.failed,
+        if report.first_error.is_empty() {
+            String::new()
+        } else {
+            format!(" (first error: {})", report.first_error)
+        }
+    ));
+}
+
+#[derive(Default)]
+struct SeedReport {
+    copied: usize,
+    skipped: usize,
+    failed: usize,
+    first_error: String,
+}
+
+fn copy_missing(source: &std::path::Path, target: &std::path::Path, report: &mut SeedReport) {
+    let Ok(entries) = std::fs::read_dir(source) else {
+        report.failed += 1;
+        if report.first_error.is_empty() {
+            report.first_error = format!("cannot read {}", source.display());
+        }
+        return;
+    };
+    for entry in entries.filter_map(Result::ok) {
+        // `symlink_metadata` never follows a link, so a dangling symlink in the
+        // bundle cannot make us write through it.
+        let Ok(kind) = std::fs::symlink_metadata(entry.path()).map(|meta| meta.file_type()) else {
+            continue;
+        };
+        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        let destination = target.join(&name);
+        if kind.is_dir() {
+            copy_missing(&entry.path(), &destination, report);
+        } else if kind.is_file() {
+            if destination.exists() {
+                report.skipped += 1;
+                continue;
+            }
+            if let Some(parent) = destination.parent() {
+                if let Err(error) = std::fs::create_dir_all(parent) {
+                    report.failed += 1;
+                    if report.first_error.is_empty() {
+                        report.first_error = format!("{}: {error}", parent.display());
+                    }
+                    continue;
+                }
+            }
+            match std::fs::copy(entry.path(), &destination) {
+                Ok(_) => report.copied += 1,
+                Err(error) => {
+                    report.failed += 1;
+                    if report.first_error.is_empty() {
+                        report.first_error = format!("{}: {error}", destination.display());
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Applies the skin background to every webview window that already exists.
+fn apply_skin_window_color(app: &tauri::AppHandle, config: &AppConfig) {
+    let color = skin_window_color(config);
+    for label in ["main", "opgg"] {
+        if let Some(window) = app.get_webview_window(label) {
+            let _ = window.set_background_color(color);
+        }
+    }
+}
+
 fn show_opgg_window(app: &tauri::AppHandle, always_on_top: bool) {
     if let Some(window) = app.get_webview_window("opgg") {
         let _ = window.set_always_on_top(always_on_top);
         let _ = window.show();
         return;
     }
-    let builder =
+    let color = {
+        let snapshot = app
+            .try_state::<AppState>()
+            .and_then(|state| state.config.peek());
+        startup_window_color(snapshot.as_ref())
+    };
+    let mut builder =
         tauri::WebviewWindowBuilder::new(app, "opgg", tauri::WebviewUrl::App("index.html".into()))
             .title("Seraphine · OP.GG")
             .inner_size(520.0, 760.0)
             .min_inner_size(360.0, 480.0)
             .always_on_top(always_on_top);
+    if let Some(color) = color {
+        builder = builder.background_color(color);
+    }
     match builder.build() {
         Ok(window) => {
             let _ = window.show();
@@ -243,11 +771,635 @@ async fn config_patch(
             let _ = window.hide();
         }
     }
+    apply_skin_window_color(&app, &config);
+    if config.theme.show_art {
+        seed_theme_assets(&app, &state.paths.state);
+    }
+    let _ = app.emit("config://changed", ());
     Ok(config)
 }
 
+/// The web view acknowledges the close handshake after it wrote everything.
 #[tauri::command]
-fn set_mica(window: tauri::WebviewWindow, enabled: bool, dark: bool) -> Result<(), String> {
+fn settings_flush_done(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    if !state.close_flush.waiting.load(Ordering::SeqCst) {
+        return Ok(());
+    }
+    state.close_flush.flushed.store(true, Ordering::SeqCst);
+    // Re-run the close so the normal close / tray-hide path handles it.
+    window.close().map_err(detail)
+}
+
+/// Restores the four settings groups to the shipped defaults. The settings
+/// page asks for confirmation before calling this.
+#[tauri::command]
+async fn config_reset_defaults(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<AppConfig, String> {
+    let config = state.config.reset_defaults().await.map_err(detail)?;
+    state
+        .close_to_tray
+        .store(config.general.enable_close_to_tray, Ordering::SeqCst);
+    apply_skin_window_color(&app, &config);
+    let _ = app.emit("config://changed", ());
+    Ok(config)
+}
+
+/// Reads a themed artwork file from the local cache directory.
+///
+/// The cache is filled by `rust/app/scripts/fetch-theme-assets.mjs`; the app
+/// never downloads artwork itself. A missing file is reported as an error so
+/// the web view can fall back to its abstract placeholder.
+#[tauri::command]
+async fn theme_asset(name: String, state: State<'_, AppState>) -> Result<String, String> {
+    const MAX_THEME_ASSET_BYTES: u64 = 10 * 1024 * 1024;
+    // Strict allowlist: lowercase letters, digits, dot, dash and underscore.
+    // Anything else (path separators, drive letters, `..`) is rejected.
+    if name.is_empty()
+        || name.len() > 64
+        || !name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '-' | '_'))
+    {
+        return Err("invalid theme asset name".into());
+    }
+    let extension = name.rsplit('.').next().unwrap_or_default();
+    let mime = match extension {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        _ => return Err("unsupported theme asset type".into()),
+    };
+    let directory = state.paths.state.join("theme-assets");
+    let path = directory.join(&name);
+    // Second line of defence: the resolved path must stay inside the cache.
+    let canonical_directory = std::fs::canonicalize(&directory)
+        .map_err(|_| "theme asset cache is missing".to_string())?;
+    let canonical_path =
+        std::fs::canonicalize(&path).map_err(|_| "theme asset not cached".to_string())?;
+    if !canonical_path.starts_with(&canonical_directory) {
+        return Err("theme asset path escapes the cache".into());
+    }
+    let metadata =
+        std::fs::metadata(&canonical_path).map_err(|_| "theme asset not cached".to_string())?;
+    if metadata.len() > MAX_THEME_ASSET_BYTES {
+        return Err("theme asset exceeds the size budget".into());
+    }
+    let bytes = std::fs::read(&canonical_path).map_err(|_| "theme asset not cached".to_string())?;
+    Ok(seraphine_core::catalog::data_url(mime, &bytes))
+}
+
+/// One navigation item's artwork slots.
+#[derive(serde::Serialize, Default, Clone)]
+struct SidebarNavSlot {
+    /// Character shown next to the label while the row is not selected.
+    rest: Option<String>,
+    /// Character that travels onto the row when it becomes selected.
+    follower: Option<String>,
+    /// Backdrop dedicated to this navigation item.
+    background: Option<String>,
+}
+
+/// Sidebar artwork slots resolved from the local cache.
+///
+/// Two roots are consulted, both relative to `theme-assets/`:
+///
+/// * `skins/<skin>/manifest.json` — the curated set. When present it wins,
+///   field by field, over everything else.
+/// * `candidates/<skin>/<dir>/<file>` — the collected candidates, optionally
+///   ordered by `candidates/manifest.json` (an array of `{ id, file, … }`).
+///
+/// Every path is verified against the files that really exist, so a stale
+/// manifest can never point at a missing image.
+#[derive(serde::Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct SidebarAssetIndex {
+    skin: String,
+    /// `curated` | `manifest` | `scan` | `none`
+    source: String,
+    sidebar_background: Option<String>,
+    backgrounds: Vec<String>,
+    nav: HashMap<String, SidebarNavSlot>,
+    shared: Vec<String>,
+    /// Curated `home.hero` slot: the home page illustration when it is filled.
+    hero: Option<String>,
+    /// Curated `follower.idle` slot: the home page fallback before the hero.
+    idle: Option<String>,
+}
+
+const SIDEBAR_NAV_IDS: [&str; 8] = [
+    "home",
+    "search",
+    "gameinfo",
+    "functions",
+    "opgg",
+    "tft",
+    "auxiliary",
+    "settings",
+];
+
+const SIDEBAR_BACKGROUND_DIRS: [&str; 5] =
+    ["_backgrounds", "_background", "background", "_bg", "bg"];
+const SIDEBAR_SHARED_DIRS: [&str; 3] = ["_shared", "shared", "_common"];
+
+/// Folder names accepted for a navigation id, in priority order.
+fn sidebar_nav_aliases(id: &str) -> &'static [&'static str] {
+    match id {
+        "home" => &["home"],
+        "search" => &["search"],
+        "gameinfo" => &["gameinfo", "game-info", "game_info"],
+        "functions" => &[
+            "functions",
+            "gamefunctions",
+            "game-functions",
+            "game_functions",
+        ],
+        "opgg" => &["opgg", "op-gg", "op_gg"],
+        "tft" => &["tft"],
+        "auxiliary" => &["auxiliary", "tools"],
+        "settings" => &["settings"],
+        _ => &[],
+    }
+}
+
+/// Maps a manifest key (which may use a folder alias) to the canonical
+/// navigation id.
+fn canonical_nav_id(key: &str) -> Option<&'static str> {
+    SIDEBAR_NAV_IDS
+        .iter()
+        .copied()
+        .find(|id| sidebar_nav_aliases(id).contains(&key))
+}
+
+fn is_sidebar_image(name: &str) -> bool {
+    matches!(
+        name.rsplit('.').next(),
+        Some("png") | Some("jpg") | Some("jpeg") | Some("webp")
+    )
+}
+
+/// A relative path is a `/`-separated list of plain segments; `..`, absolute
+/// paths and separators inside a segment are rejected.
+fn is_safe_relative_path(rel: &str) -> bool {
+    if rel.is_empty() || rel.len() > 256 {
+        return false;
+    }
+    let mut segments = 0;
+    for segment in rel.split('/') {
+        segments += 1;
+        if segments > 6 || segment.is_empty() || segment.len() > 64 {
+            return false;
+        }
+        if segment == "." || segment == ".." {
+            return false;
+        }
+        if !segment
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+        {
+            return false;
+        }
+    }
+    is_sidebar_image(rel)
+}
+
+fn file_exists_rel(root: &std::path::Path, rel: &str) -> bool {
+    is_safe_relative_path(rel) && root.join(rel).is_file()
+}
+
+fn read_json(path: &std::path::Path) -> Option<Value> {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+}
+
+/// Sorted image file names directly inside `directory`.
+fn list_sidebar_images(directory: &std::path::Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(directory)
+        .ok()
+        .map(|entries| {
+            entries
+                .filter_map(|entry| entry.ok())
+                .filter(|entry| {
+                    entry
+                        .file_type()
+                        .map(|kind| kind.is_file())
+                        .unwrap_or(false)
+                })
+                .filter_map(|entry| entry.file_name().into_string().ok())
+                .filter(|name| is_sidebar_image(name))
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    names
+}
+
+/// Every candidate file that really exists, grouped by its folder.
+fn scan_sidebar_candidates(skin_dir: &std::path::Path) -> BTreeMap<String, Vec<String>> {
+    let mut found: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let Ok(entries) = std::fs::read_dir(skin_dir) else {
+        return found;
+    };
+    for entry in entries.filter_map(|entry| entry.ok()) {
+        if !entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false) {
+            continue;
+        }
+        let Some(dir_name) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        let files = list_sidebar_images(&entry.path());
+        if !files.is_empty() {
+            found.insert(dir_name, files);
+        }
+    }
+    found
+}
+
+/// A curated manifest may point at the skin folder, the theme-assets root or
+/// the candidate tree; the first existing file wins.
+fn resolve_curated_path(root: &std::path::Path, skin: &str, raw: &str) -> Option<String> {
+    let clean = raw.trim().trim_start_matches("./").replace('\\', "/");
+    if clean.is_empty() {
+        return None;
+    }
+    [
+        format!("skins/{skin}/{clean}"),
+        clean.clone(),
+        format!("skins/{clean}"),
+        format!("candidates/{clean}"),
+    ]
+    .into_iter()
+    .find(|rel| file_exists_rel(root, rel))
+}
+
+fn sidebar_asset_index(skin: &str, root: &std::path::Path) -> SidebarAssetIndex {
+    let mut index = SidebarAssetIndex {
+        skin: skin.to_string(),
+        source: "none".to_string(),
+        ..Default::default()
+    };
+
+    // ---------------- candidates ----------------
+    let prefix = format!("candidates/{skin}");
+    let on_disk = scan_sidebar_candidates(&root.join("candidates").join(skin));
+    let mut dir_files = on_disk.clone();
+    let mut manifest_used = false;
+
+    if let Some(Value::Array(items)) = read_json(&root.join("candidates").join("manifest.json")) {
+        let mut ordered: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for item in items {
+            let Some(file) = item.get("file").and_then(Value::as_str) else {
+                continue;
+            };
+            let Some(rest) = file.strip_prefix(&format!("{skin}/")) else {
+                continue;
+            };
+            let Some((dir, name)) = rest.rsplit_once('/') else {
+                continue;
+            };
+            let rel = format!("{prefix}/{dir}/{name}");
+            if !file_exists_rel(root, &rel) {
+                continue;
+            }
+            let bucket = ordered.entry(dir.to_string()).or_default();
+            if !bucket.iter().any(|existing| existing == name) {
+                bucket.push(name.to_string());
+                manifest_used = true;
+            }
+        }
+        if manifest_used {
+            // Manifest order first, then whatever else is on disk.
+            for (dir, files) in ordered {
+                let mut merged = files;
+                if let Some(disk) = on_disk.get(&dir) {
+                    for name in disk {
+                        if !merged.iter().any(|existing| existing == name) {
+                            merged.push(name.clone());
+                        }
+                    }
+                }
+                dir_files.insert(dir, merged);
+            }
+        }
+    }
+
+    let rel_of = |dir: &str, name: &str| format!("{prefix}/{dir}/{name}");
+    let mut filled = 0usize;
+    for id in SIDEBAR_NAV_IDS {
+        let mut slot = SidebarNavSlot::default();
+        for alias in sidebar_nav_aliases(id) {
+            let Some(files) = dir_files.get(*alias) else {
+                continue;
+            };
+            let Some(first) = files.first() else {
+                continue;
+            };
+            slot.rest = Some(rel_of(alias, first));
+            // The second candidate is the follower; one file means both slots
+            // show the same picture.
+            slot.follower = Some(rel_of(alias, files.get(1).unwrap_or(first)));
+            filled += 1;
+            break;
+        }
+        index.nav.insert(id.to_string(), slot);
+    }
+
+    let shared: Vec<String> = SIDEBAR_SHARED_DIRS
+        .iter()
+        .find_map(|dir| {
+            dir_files
+                .get(*dir)
+                .map(|files| files.iter().map(|name| rel_of(dir, name)).collect())
+        })
+        .unwrap_or_default();
+    if !shared.is_empty() {
+        let mut cursor = 0usize;
+        for id in SIDEBAR_NAV_IDS {
+            let slot = index.nav.get_mut(id).expect("slot");
+            if slot.rest.is_none() {
+                slot.rest = shared.get(cursor).cloned();
+                slot.follower = slot.rest.clone();
+                cursor = (cursor + 1) % shared.len();
+            }
+        }
+        index.shared = shared;
+    }
+
+    for dir in SIDEBAR_BACKGROUND_DIRS {
+        if let Some(files) = dir_files.get(dir) {
+            index.backgrounds = files.iter().map(|name| rel_of(dir, name)).collect();
+            index.sidebar_background = index.backgrounds.first().cloned();
+            break;
+        }
+    }
+
+    if filled > 0 || !index.shared.is_empty() || !index.backgrounds.is_empty() {
+        index.source = if manifest_used {
+            "manifest".to_string()
+        } else {
+            "scan".to_string()
+        };
+    }
+
+    // ---------------- curated root (wins over the candidates) ----------------
+    //
+    // Two manifest shapes are accepted so a curated set can grow without code
+    // changes:
+    //
+    // * object: `follower.idle`, `follower.poses.<nav-id>`, `nav.<nav-id>.rest`
+    //   (alias `badge`), `nav.<nav-id>.bg`, `sidebar.bg`;
+    // * items:  `[{ "nav": "<nav-id>|idle", "file": "…", "rest": "…", "bg": "…" }]`.
+    //
+    // The `items` list is read first and the object fields overwrite it, so a
+    // manifest that carries both (a flat inventory plus the authoritative
+    // slots) never lets an inventory entry clobber a real slot.
+    if let Some(manifest) = read_json(&root.join("skins").join(skin).join("manifest.json")) {
+        let mut curated_used = false;
+        let mut curated_follower: HashMap<&str, String> = HashMap::new();
+        let mut curated_rest: HashMap<&str, String> = HashMap::new();
+        let mut curated_bg: HashMap<&str, String> = HashMap::new();
+        let mut idle: Option<String> = None;
+        let mut hero: Option<String> = None;
+
+        if let Some(items) = manifest.get("items").and_then(Value::as_array) {
+            for item in items {
+                let Some(key) = item.get("nav").and_then(Value::as_str) else {
+                    continue;
+                };
+                let resolve = |field: &str| {
+                    item.get(field)
+                        .and_then(Value::as_str)
+                        .and_then(|raw| resolve_curated_path(root, skin, raw))
+                };
+                let file = resolve("file");
+                let rest = resolve("rest");
+                let background = resolve("bg");
+                let hero_slot = resolve("hero");
+                if key.eq_ignore_ascii_case("idle") {
+                    if let Some(rel) = file {
+                        idle = Some(rel);
+                        curated_used = true;
+                    }
+                    continue;
+                }
+                let Some(id) = canonical_nav_id(key) else {
+                    continue;
+                };
+                if id == "home" {
+                    if let Some(rel) = hero_slot {
+                        hero = Some(rel);
+                        curated_used = true;
+                    }
+                }
+                if let Some(rel) = file {
+                    curated_follower.insert(id, rel);
+                    curated_used = true;
+                }
+                if let Some(rel) = rest {
+                    curated_rest.insert(id, rel);
+                    curated_used = true;
+                }
+                if let Some(rel) = background {
+                    curated_bg.insert(id, rel);
+                    curated_used = true;
+                }
+            }
+        }
+
+        if let Some(raw) = manifest
+            .get("sidebar")
+            .and_then(|node| node.get("bg"))
+            .and_then(Value::as_str)
+        {
+            if let Some(rel) = resolve_curated_path(root, skin, raw) {
+                index.sidebar_background = Some(rel);
+                curated_used = true;
+            }
+        }
+
+        if let Some(node) = manifest.get("nav").and_then(Value::as_object) {
+            for (key, value) in node {
+                let Some(id) = canonical_nav_id(key) else {
+                    continue;
+                };
+                // Object fields override the `items` inventory, exactly like
+                // `follower.poses` and `nav.<id>.bg` do; `rest` wins over the
+                // legacy `badge` alias.
+                let mut chosen: Option<String> = None;
+                for field in ["rest", "badge"] {
+                    let Some(raw) = value.get(field).and_then(Value::as_str) else {
+                        continue;
+                    };
+                    if let Some(rel) = resolve_curated_path(root, skin, raw) {
+                        chosen = Some(rel);
+                        if field == "rest" {
+                            break;
+                        }
+                    }
+                }
+                if let Some(rel) = chosen {
+                    curated_rest.insert(id, rel);
+                    curated_used = true;
+                }
+                if let Some(rel) = value
+                    .get("bg")
+                    .and_then(Value::as_str)
+                    .and_then(|raw| resolve_curated_path(root, skin, raw))
+                {
+                    curated_bg.insert(id, rel);
+                    curated_used = true;
+                }
+                // `nav.home.hero` is the home page illustration slot.
+                if id == "home" {
+                    if let Some(rel) = value
+                        .get("hero")
+                        .and_then(Value::as_str)
+                        .and_then(|raw| resolve_curated_path(root, skin, raw))
+                    {
+                        hero = Some(rel);
+                        curated_used = true;
+                    }
+                }
+            }
+        }
+
+        // A top-level `hero` entry wins over `nav.home.hero`.
+        if let Some(raw) = manifest.get("hero").and_then(|node| {
+            node.as_str()
+                .or_else(|| node.get("file").and_then(Value::as_str))
+        }) {
+            if let Some(rel) = resolve_curated_path(root, skin, raw) {
+                hero = Some(rel);
+                curated_used = true;
+            }
+        }
+
+        if let Some(node) = manifest.get("follower") {
+            if let Some(rel) = node
+                .get("idle")
+                .and_then(Value::as_str)
+                .and_then(|raw| resolve_curated_path(root, skin, raw))
+            {
+                idle = Some(rel);
+                curated_used = true;
+            }
+            if let Some(poses) = node.get("poses").and_then(Value::as_object) {
+                for (key, value) in poses {
+                    let Some(id) = canonical_nav_id(key) else {
+                        continue;
+                    };
+                    let raw = value
+                        .as_str()
+                        .or_else(|| value.get("file").and_then(Value::as_str));
+                    if let Some(rel) = raw.and_then(|raw| resolve_curated_path(root, skin, raw)) {
+                        curated_follower.insert(id, rel);
+                        curated_used = true;
+                    }
+                }
+            }
+        }
+
+        for id in SIDEBAR_NAV_IDS {
+            let follower = curated_follower.get(id).cloned().or_else(|| idle.clone());
+            let rest = curated_rest.get(id).cloned().or_else(|| follower.clone());
+            // The curated set is all-or-nothing per row: once it speaks about a
+            // row, both slots come from it and the candidates are dropped.
+            if follower.is_none() && rest.is_none() && curated_bg.get(id).is_none() {
+                continue;
+            }
+            let slot = index.nav.entry(id.to_string()).or_default();
+            if let Some(rel) = follower {
+                slot.follower = Some(rel);
+            }
+            if let Some(rel) = rest {
+                slot.rest = Some(rel);
+            }
+            if let Some(rel) = curated_bg.get(id) {
+                slot.background = Some(rel.clone());
+            }
+        }
+
+        if curated_used {
+            index.source = "curated".to_string();
+        }
+        // Both home page slots are curated-only and already verified against
+        // the files on disk, so a stale manifest simply leaves them empty.
+        index.hero = hero;
+        index.idle = idle;
+    }
+
+    index
+}
+
+#[tauri::command]
+async fn sidebar_assets(
+    skin: String,
+    state: State<'_, AppState>,
+) -> Result<SidebarAssetIndex, String> {
+    if !skin
+        .chars()
+        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        || skin.is_empty()
+        || skin.len() > 32
+    {
+        return Err("invalid skin id".into());
+    }
+    let root = state.paths.state.join("theme-assets");
+    Ok(sidebar_asset_index(&skin, &root))
+}
+
+/// Reads one sidebar image as a data URL. `rel` is relative to `theme-assets/`
+/// and validated twice: by the segment allowlist and by the canonical path
+/// staying inside the cache.
+#[tauri::command]
+async fn sidebar_asset(rel: String, state: State<'_, AppState>) -> Result<String, String> {
+    const MAX_SIDEBAR_ASSET_BYTES: u64 = 10 * 1024 * 1024;
+    if !is_safe_relative_path(&rel) {
+        return Err("invalid sidebar asset path".into());
+    }
+    let mime = match rel.rsplit('.').next().unwrap_or_default() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        _ => return Err("unsupported sidebar asset type".into()),
+    };
+    let root = state.paths.state.join("theme-assets");
+    let canonical_root =
+        std::fs::canonicalize(&root).map_err(|_| "sidebar asset cache is missing".to_string())?;
+    let canonical_path = std::fs::canonicalize(root.join(&rel))
+        .map_err(|_| "sidebar asset not cached".to_string())?;
+    if !canonical_path.starts_with(&canonical_root) {
+        return Err("sidebar asset path escapes the cache".to_string());
+    }
+    let metadata =
+        std::fs::metadata(&canonical_path).map_err(|_| "sidebar asset not cached".to_string())?;
+    if metadata.len() > MAX_SIDEBAR_ASSET_BYTES {
+        return Err("sidebar asset exceeds the size budget".to_string());
+    }
+    let bytes =
+        std::fs::read(&canonical_path).map_err(|_| "sidebar asset not cached".to_string())?;
+    Ok(seraphine_core::catalog::data_url(mime, &bytes))
+}
+
+#[tauri::command]
+fn set_mica(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    enabled: bool,
+    dark: bool,
+) -> Result<(), String> {
+    // Skins paint an opaque canvas, so Mica stays off while a skin is active.
+    // The saved `micaEnabled` preference is never modified here.
+    if let Some(config) = state.config.peek() {
+        if !config.theme.skin.eq_ignore_ascii_case("none") {
+            return window_vibrancy::clear_mica(&window).map_err(detail);
+        }
+    }
     if enabled {
         window_vibrancy::apply_mica(&window, Some(dark)).map_err(detail)
     } else {
@@ -817,19 +1969,46 @@ fn main() {
         return;
     }
     let paths = AppPaths::discover();
-    let config = ConfigStore::load(&paths).expect("failed to load configuration");
-    let startup_config = config.peek().unwrap_or_default();
-    init_logger(&paths, startup_config.general.log_level);
-    log::info!(
-        "starting Seraphine Rust {} ({})",
+    // The logger comes first: a failure before it would leave no trace at all.
+    init_logger(&paths, 40);
+    startup_log(format!(
+        "Seraphine Rust {} ({}) starting",
         env!("CARGO_PKG_VERSION"),
         std::env::consts::OS
-    );
+    ));
+    startup_log(format!("state dir: {}", paths.state.display()));
+    startup_log(format!(
+        "state dir writable: {}",
+        match paths.ensure() {
+            Ok(()) => "yes".to_string(),
+            Err(error) => format!("no ({error})"),
+        }
+    ));
+
+    let config = ConfigStore::load_or_default(&paths);
+    let startup_snapshot = config.peek();
+    startup_log(format!(
+        "configuration read: {}",
+        if startup_snapshot.is_some() {
+            "yes"
+        } else {
+            "no (defaults)"
+        }
+    ));
+    let startup_config = startup_snapshot.clone().unwrap_or_default();
+    // Computed once, before the builder exists: the window colour must never
+    // depend on a lock a later thread could hold.
+    let startup_skin_color = startup_window_color(startup_snapshot.as_ref());
+    log::set_max_level(log_level_filter(startup_config.general.log_level));
+
     let session = SessionManager::new(paths.clone());
     let writes = WriteService::new(Arc::clone(&session), &paths);
     let catalog = Catalog::load(&paths);
     let aram = AramData::load(&paths);
-    let live = LiveClient::new().expect("failed to initialise the live client");
+    let live = match LiveClient::new() {
+        Ok(client) => client,
+        Err(error) => fatal(format!("初始化实时客户端失败：{error}")),
+    };
     let proxy = if startup_config.general.enable_opgg_proxy
         && !startup_config.general.opgg_proxy_addr.is_empty()
     {
@@ -837,15 +2016,46 @@ fn main() {
     } else {
         None
     };
-    let opgg = OpggService::new(proxy.as_deref(), catalog.clone())
+    let opgg = match OpggService::new(proxy.as_deref(), catalog.clone())
         .or_else(|_| OpggService::new(None, catalog.clone()))
-        .expect("failed to initialise the OP.GG client");
+    {
+        Ok(service) => service,
+        Err(error) => fatal(format!("初始化 OP.GG 客户端失败：{error}")),
+    };
+    startup_log("services initialised");
 
-    tauri::Builder::default()
+    // Detection never blocks or prompts on its own: only a window that cannot
+    // be created at all turns a `missing` verdict into the download prompt.
+    let webview2 = webview2_runtime_state();
+    startup_log(format!(
+        "webview2 runtime: {}",
+        match &webview2 {
+            Webview2State::Present(version) => format!("present ({version})"),
+            Webview2State::Missing => "missing".to_string(),
+            Webview2State::Unknown => "unknown (starting anyway)".to_string(),
+        }
+    ));
+
+    let outcome = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.show();
-                let _ = window.set_focus();
+            match app.get_webview_window("main") {
+                Some(window) => {
+                    // A second launch must bring the window back even when the
+                    // first instance is minimised or hidden in the tray.
+                    let _ = window.unminimize();
+                    let _ = window.show();
+                    let _ = window.set_focus();
+                    startup_log("single instance hit: main window restored and focused");
+                }
+                None => {
+                    // The second instance exits on its own; the running one has
+                    // to say why nothing came up instead of staying silent.
+                    startup_log("single instance hit: main window unavailable");
+                    show_native_message(&format!(
+                        "已有实例在运行，但主窗口不可用。\n\n日志：{}",
+                        log_path()
+                    ));
+                }
             }
         }))
         .plugin(tauri_plugin_process::init())
@@ -864,32 +2074,78 @@ fn main() {
             assets: tokio::sync::Mutex::new(HashMap::new()),
             asset_failures: tokio::sync::Mutex::new(HashMap::new()),
             close_to_tray: AtomicBool::new(startup_config.general.enable_close_to_tray),
+            close_flush: CloseFlush::default(),
             reconnect_running: AtomicBool::new(false),
             catalog_refreshing: AtomicBool::new(false),
         })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 let state = window.state::<AppState>();
-                let scale = window.scale_factor().unwrap_or(1.0);
-                let size = window.inner_size().unwrap_or_default();
-                if state.close_to_tray.load(Ordering::SeqCst) {
-                    persist_window_size(
-                        window.app_handle().clone(),
-                        scale,
-                        size.width,
-                        size.height,
-                    );
-                    api.prevent_close();
-                    let _ = window.hide();
-                } else {
-                    let patch = window_size_value(scale, size.width, size.height);
-                    let _ = state.config.patch_blocking(patch);
+                let close_to_tray = state.close_to_tray.load(Ordering::SeqCst);
+
+                // Second pass: the web view has flushed (or we timed out).
+                if state.close_flush.flushed.swap(false, Ordering::SeqCst) {
+                    state.close_flush.waiting.store(false, Ordering::SeqCst);
+                    let scale = window.scale_factor().unwrap_or(1.0);
+                    let size = window.inner_size().unwrap_or_default();
+                    if close_to_tray {
+                        persist_window_size(
+                            window.app_handle().clone(),
+                            scale,
+                            size.width,
+                            size.height,
+                        );
+                        api.prevent_close();
+                        let _ = window.hide();
+                    } else {
+                        let patch = window_size_value(scale, size.width, size.height);
+                        let _ = state.config.patch_blocking(patch);
+                    }
+                    return;
                 }
+
+                // First pass: give the web view a chance to write its pending
+                // settings. Without this a change made moments before closing
+                // dies with the web view.
+                api.prevent_close();
+                let generation = state
+                    .close_flush
+                    .generation
+                    .fetch_add(1, Ordering::SeqCst)
+                    + 1;
+                state.close_flush.waiting.store(true, Ordering::SeqCst);
+                let _ = window.emit("settings://flush", ());
+                startup_log("close requested: waiting for the settings flush");
+
+                // Timeout fallback: a silent frontend must never make the
+                // window impossible to close.
+                let app = window.app_handle().clone();
+                let label = window.label().to_string();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(1000));
+                    let Some(state) = app.try_state::<AppState>() else {
+                        return;
+                    };
+                    if !state.close_flush.waiting.load(Ordering::SeqCst)
+                        || state.close_flush.generation.load(Ordering::SeqCst) != generation
+                    {
+                        return;
+                    }
+                    log::warn!(
+                        "settings flush timed out after 1000ms; closing anyway (unsaved changes may be lost)"
+                    );
+                    state.close_flush.flushed.store(true, Ordering::SeqCst);
+                    if let Some(window) = app.get_webview_window(&label) {
+                        let _ = window.close();
+                    }
+                });
             }
         })
         .invoke_handler(tauri::generate_handler![
             config_get,
             config_patch,
+            config_reset_defaults,
+            settings_flush_done,
             set_window_size,
             app_version,
             set_mica,
@@ -921,10 +2177,104 @@ fn main() {
             opgg_tier_list,
             opgg_positions,
             opgg_champion_build,
-            asset
+            asset,
+            theme_asset,
+            sidebar_assets,
+            sidebar_asset
         ])
         .setup(move |app| {
+            // The main window is created here instead of by Tauri from the
+            // config (`"create": false`). Tauri builds the config windows
+            // *before* this hook, so a window born that way starts white and
+            // only receives the skin colour afterwards — that is the cold
+            // start white frame. Building it from the very same config entry
+            // keeps title, size, minimum size, centring, frameless and shadow
+            // unchanged while letting it be born with the skin canvas colour.
+            //
+            // NOTE: a window added to the config with `create: true` is still
+            // built by Tauri before this hook and will flash white. Either add
+            // it to this loop (with `create: false`) or accept the flash.
             let state = app.state::<AppState>();
+            startup_log(format!(
+                "setup hook running; config windows: {}",
+                app.config().app.windows.len()
+            ));
+            for window_config in app.config().app.windows.iter().filter(|w| !w.create) {
+                let label = window_config.label.clone();
+                // Level 1: the config entry with the skin background colour.
+                let first = tauri::WebviewWindowBuilder::from_config(app.handle(), window_config)
+                    .and_then(|builder| match startup_skin_color {
+                        Some(color) => builder.background_color(color).build(),
+                        None => builder.build(),
+                    });
+                match first {
+                    Ok(_) => startup_log(format!("window {label}: created with the skin background")),
+                    Err(error) => {
+                        startup_log(format!(
+                            "window {label}: level 1 (config + skin background) failed: {error}"
+                        ));
+                        // Level 2: the same entry without the background colour.
+                        let second = tauri::WebviewWindowBuilder::from_config(
+                            app.handle(),
+                            window_config,
+                        )
+                        .and_then(|builder| builder.build());
+                        match second {
+                            Ok(_) => startup_log(format!(
+                                "window {label}: created without a background colour"
+                            )),
+                            Err(error) => {
+                                startup_log(format!(
+                                    "window {label}: level 2 (config, no background) failed: {error}"
+                                ));
+                                // Level 3: explicit parameters, independent of
+                                // the config entry.
+                                let third = tauri::WebviewWindowBuilder::new(
+                                    app.handle(),
+                                    label.clone(),
+                                    tauri::WebviewUrl::App("index.html".into()),
+                                )
+                                .title("Seraphine")
+                                .inner_size(1134.0, 826.0)
+                                .min_inner_size(960.0, 640.0)
+                                .decorations(false)
+                                .build();
+                                match third {
+                                    Ok(_) => startup_log(format!(
+                                        "window {label}: created from explicit parameters"
+                                    )),
+                                    Err(error) => {
+                                        // Never panic, and never leave a live
+                                        // process without a window: say so and
+                                        // exit non-zero. Only a `missing`
+                                        // verdict gets the download guidance.
+                                        startup_log(format!(
+                                            "window {label}: level 3 (explicit parameters) failed: {error}"
+                                        ));
+                                        if webview2 == Webview2State::Missing {
+                                            prompt_missing_webview2();
+                                        }
+                                        fatal(format!(
+                                            "窗口创建失败：{error}
+请查看日志后重试。"
+                                        ));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some(config) = state.config.peek() {
+                // Only while 「主题立绘」 is on: a disabled theme must not read
+                // the bundled artwork at all.
+                if config.theme.show_art {
+                    seed_theme_assets(app.handle(), &state.paths.state);
+                } else {
+                    startup_log("artwork disabled: bundled assets are not read");
+                }
+                apply_skin_window_color(app.handle(), &config);
+            }
             let handle = app.handle().clone();
             let mut events = state.session.subscribe();
             tauri::async_runtime::spawn(async move {
@@ -1170,7 +2520,11 @@ fn main() {
                     let _ = window.set_size(LogicalSize::new(width, height));
                 }
             }
-            if config.personalization.mica_enabled && seraphine_core::session::is_windows_11() {
+            let skin_active = !config.theme.skin.eq_ignore_ascii_case("none");
+            if config.personalization.mica_enabled
+                && !skin_active
+                && seraphine_core::session::is_windows_11()
+            {
                 if let Some(window) = app.get_webview_window("main") {
                     let dark = config.theme.theme_mode.eq_ignore_ascii_case("dark");
                     let _ = window_vibrancy::apply_mica(&window, Some(dark));
@@ -1224,8 +2578,15 @@ fn main() {
                 .build(app)?;
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running Seraphine");
+        .run(tauri::generate_context!());
+    match outcome {
+        Ok(_) => {}
+        Err(error) => {
+            // `expect` would turn a start-up failure into a bare panic line;
+            // report it visibly instead.
+            fatal(format!("应用启动失败：{error}"));
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1282,5 +2643,490 @@ mod tests {
                 "{phase} must not send play-again"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod sidebar_tests {
+    use super::*;
+    use std::path::Path;
+
+    fn temp_root(name: &str) -> std::path::PathBuf {
+        let root = std::env::temp_dir().join(format!("seraphine-sidebar-{name}"));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("temp root");
+        root
+    }
+
+    fn write(root: &Path, rel: &str) {
+        let path = root.join(rel);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("dir");
+        std::fs::write(path, b"x").expect("file");
+    }
+
+    fn slot<'a>(index: &'a SidebarAssetIndex, id: &str) -> &'a SidebarNavSlot {
+        index.nav.get(id).expect("slot")
+    }
+
+    #[test]
+    fn relative_paths_are_validated() {
+        assert!(is_safe_relative_path("candidates/gwen/_shared/a.png"));
+        assert!(is_safe_relative_path("skins/miku/poses/home.png"));
+        assert!(!is_safe_relative_path(""));
+        assert!(!is_safe_relative_path("/etc/passwd"));
+        assert!(!is_safe_relative_path("../secret.png"));
+        assert!(!is_safe_relative_path("gwen/../../secret.png"));
+        assert!(!is_safe_relative_path(r"gwen\home\a.png"));
+        assert!(!is_safe_relative_path("gwen/home/a.exe"));
+        assert!(!is_safe_relative_path("a/b/c/d/e/f/g.png"));
+    }
+
+    #[test]
+    fn scan_fills_rest_follower_and_backgrounds() {
+        let root = temp_root("scan");
+        write(&root, "candidates/gwen/home/home-1.png");
+        write(&root, "candidates/gwen/home/home-2.png");
+        write(&root, "candidates/gwen/_shared/a.png");
+        write(&root, "candidates/gwen/_backgrounds/bg-1.jpg");
+        write(&root, "candidates/gwen/_backgrounds/bg-2.jpg");
+
+        let index = sidebar_asset_index("gwen", &root);
+        assert_eq!(index.source, "scan");
+        let home = slot(&index, "home");
+        assert_eq!(
+            home.rest.as_deref(),
+            Some("candidates/gwen/home/home-1.png")
+        );
+        assert_eq!(
+            home.follower.as_deref(),
+            Some("candidates/gwen/home/home-2.png")
+        );
+        assert!(home.background.is_none());
+        // The shared pool only fills rows without their own folder.
+        assert_eq!(
+            slot(&index, "search").rest.as_deref(),
+            Some("candidates/gwen/_shared/a.png")
+        );
+        assert_eq!(index.backgrounds.len(), 2);
+        assert_eq!(
+            index.sidebar_background.as_deref(),
+            Some("candidates/gwen/_backgrounds/bg-1.jpg")
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn one_candidate_is_used_for_both_slots() {
+        let root = temp_root("single");
+        write(&root, "candidates/gwen/home/only.png");
+        let index = sidebar_asset_index("gwen", &root);
+        let home = slot(&index, "home");
+        assert_eq!(home.rest.as_deref(), Some("candidates/gwen/home/only.png"));
+        assert_eq!(home.follower, home.rest);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn nav_folder_aliases_are_accepted() {
+        let root = temp_root("alias");
+        write(&root, "candidates/gwen/gamefunctions/f.png");
+        let index = sidebar_asset_index("gwen", &root);
+        assert_eq!(
+            slot(&index, "functions").rest.as_deref(),
+            Some("candidates/gwen/gamefunctions/f.png")
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn candidate_manifest_orders_and_skips_missing_files() {
+        let root = temp_root("candidates-manifest");
+        write(&root, "candidates/gwen/home/a.png");
+        write(&root, "candidates/gwen/home/b.png");
+        std::fs::write(
+            root.join("candidates/manifest.json"),
+            r#"[
+                {"id":"gwen-home-2","file":"gwen/home/b.png"},
+                {"id":"gwen-home-missing","file":"gwen/home/missing.png"},
+                {"id":"gwen-home-1","file":"gwen/home/a.png"},
+                {"id":"star-home-1","file":"star/home/a.png"}
+            ]"#,
+        )
+        .expect("manifest");
+
+        let index = sidebar_asset_index("gwen", &root);
+        assert_eq!(index.source, "manifest");
+        // Manifest order wins over the alphabetical on-disk order.
+        assert_eq!(
+            slot(&index, "home").rest.as_deref(),
+            Some("candidates/gwen/home/b.png")
+        );
+        assert_eq!(
+            slot(&index, "home").follower.as_deref(),
+            Some("candidates/gwen/home/a.png")
+        );
+        // An entry for another skin never leaks into this skin.
+        assert!(slot(&index, "search").rest.is_none());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn curated_object_manifest_overrides_candidates() {
+        let root = temp_root("curated");
+        write(&root, "candidates/miku/home/cand-1.png");
+        write(&root, "candidates/miku/search/cand-s.png");
+        write(&root, "skins/miku/idle.png");
+        write(&root, "skins/miku/poses/search.png");
+        write(&root, "skins/miku/rest/home.png");
+        write(&root, "skins/miku/backgrounds/home.jpg");
+        write(&root, "skins/miku/sidebar.jpg");
+        std::fs::write(
+            root.join("skins/miku/manifest.json"),
+            r#"{
+                "follower": { "idle": "idle.png", "poses": { "search": "poses/search.png" } },
+                "nav": { "home": { "rest": "rest/home.png", "bg": "backgrounds/home.jpg" } },
+                "sidebar": { "bg": "sidebar.jpg" }
+            }"#,
+        )
+        .expect("manifest");
+
+        let index = sidebar_asset_index("miku", &root);
+        assert_eq!(index.source, "curated");
+        let home = slot(&index, "home");
+        assert_eq!(home.rest.as_deref(), Some("skins/miku/rest/home.png"));
+        // `follower.poses.home` is absent, so the follower falls back to idle.
+        assert_eq!(home.follower.as_deref(), Some("skins/miku/idle.png"));
+        assert_eq!(
+            home.background.as_deref(),
+            Some("skins/miku/backgrounds/home.jpg")
+        );
+        assert_eq!(
+            slot(&index, "search").follower.as_deref(),
+            Some("skins/miku/poses/search.png")
+        );
+        // A row the curated manifest says nothing about falls back to `idle`.
+        assert_eq!(
+            slot(&index, "tft").follower.as_deref(),
+            Some("skins/miku/idle.png")
+        );
+        assert_eq!(
+            slot(&index, "tft").rest.as_deref(),
+            Some("skins/miku/idle.png")
+        );
+        assert_eq!(
+            index.sidebar_background.as_deref(),
+            Some("skins/miku/sidebar.jpg")
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn curated_items_manifest_maps_nav_keys_and_rest_fallback() {
+        let root = temp_root("curated-items");
+        write(&root, "candidates/miku/home/cand-1.png");
+        write(&root, "skins/miku/follower-home.png");
+        write(&root, "skins/miku/follower-gamefunctions.png");
+        write(&root, "skins/miku/rest-opgg.png");
+        write(&root, "skins/miku/follower-opgg.png");
+        write(&root, "skins/miku/follower-idle.png");
+        std::fs::write(
+            root.join("skins/miku/manifest.json"),
+            r#"{
+                "skin": "miku",
+                "items": [
+                    { "nav": "home", "file": "follower-home.png" },
+                    { "nav": "gamefunctions", "file": "follower-gamefunctions.png" },
+                    { "nav": "opgg", "file": "follower-opgg.png", "rest": "rest-opgg.png" },
+                    { "nav": "idle", "file": "follower-idle.png" }
+                ]
+            }"#,
+        )
+        .expect("manifest");
+
+        let index = sidebar_asset_index("miku", &root);
+        assert_eq!(index.source, "curated");
+        // `follower.poses` is absent, so the items list supplies the follower and
+        // the resting slot falls back to the same picture.
+        let home = slot(&index, "home");
+        assert_eq!(
+            home.follower.as_deref(),
+            Some("skins/miku/follower-home.png")
+        );
+        assert_eq!(home.rest, home.follower);
+        // The folder alias `gamefunctions` maps onto the `functions` row.
+        assert_eq!(
+            slot(&index, "functions").follower.as_deref(),
+            Some("skins/miku/follower-gamefunctions.png")
+        );
+        // An explicit `rest` wins over the follower picture.
+        let opgg = slot(&index, "opgg");
+        assert_eq!(
+            opgg.follower.as_deref(),
+            Some("skins/miku/follower-opgg.png")
+        );
+        assert_eq!(opgg.rest.as_deref(), Some("skins/miku/rest-opgg.png"));
+        // Rows the manifest never mentions fall back to the idle item.
+        assert_eq!(
+            slot(&index, "settings").rest.as_deref(),
+            Some("skins/miku/follower-idle.png")
+        );
+        // A curated row never keeps a candidate picture.
+        assert_ne!(
+            home.rest.as_deref(),
+            Some("candidates/miku/home/cand-1.png")
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn curated_object_fields_win_over_the_items_inventory() {
+        let root = temp_root("curated-combined");
+        write(&root, "skins/miku/follower-home.png");
+        write(&root, "skins/miku/rest-home.png");
+        write(&root, "skins/miku/follower-idle.png");
+        std::fs::write(
+            root.join("skins/miku/manifest.json"),
+            r#"{
+                "follower": { "idle": "follower-idle.png", "poses": { "home": "follower-home.png" } },
+                "nav": { "home": { "rest": "rest-home.png", "badge": "rest-home.png" } },
+                "items": [
+                    { "nav": "home", "file": "follower-home.png" },
+                    { "nav": "home", "file": "rest-home.png" },
+                    { "nav": "idle", "file": "follower-idle.png" }
+                ]
+            }"#,
+        )
+        .expect("manifest");
+
+        let index = sidebar_asset_index("miku", &root);
+        assert_eq!(index.source, "curated");
+        let home = slot(&index, "home");
+        // The inventory entry for the resting picture must not become the follower.
+        assert_eq!(
+            home.follower.as_deref(),
+            Some("skins/miku/follower-home.png")
+        );
+        assert_eq!(home.rest.as_deref(), Some("skins/miku/rest-home.png"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn curated_object_rest_overrides_the_items_rest() {
+        let root = temp_root("curated-rest-conflict");
+        write(&root, "skins/miku/follower-home.png");
+        write(&root, "skins/miku/rest-from-items.png");
+        write(&root, "skins/miku/rest-from-object.png");
+        std::fs::write(
+            root.join("skins/miku/manifest.json"),
+            r#"{
+                "follower": { "poses": { "home": "follower-home.png" } },
+                "nav": { "home": { "rest": "rest-from-object.png" } },
+                "items": [
+                    { "nav": "home", "file": "follower-home.png", "rest": "rest-from-items.png" }
+                ]
+            }"#,
+        )
+        .expect("manifest");
+
+        let index = sidebar_asset_index("miku", &root);
+        let home = slot(&index, "home");
+        // The object field must win, not the inventory entry.
+        assert_eq!(
+            home.rest.as_deref(),
+            Some("skins/miku/rest-from-object.png")
+        );
+        assert_eq!(
+            home.follower.as_deref(),
+            Some("skins/miku/follower-home.png")
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn curated_entries_pointing_at_missing_files_are_skipped() {
+        let root = temp_root("curated-missing");
+        write(&root, "candidates/miku/home/cand-1.png");
+        write(&root, "skins/miku/idle.png");
+        std::fs::write(
+            root.join("skins/miku/manifest.json"),
+            r#"{
+                "follower": { "idle": "idle.png", "poses": { "home": "nope.png" } },
+                "nav": { "home": { "rest": "missing.png" } }
+            }"#,
+        )
+        .expect("manifest");
+
+        let index = sidebar_asset_index("miku", &root);
+        // `idle` resolved, so the manifest counts as used.
+        assert_eq!(index.source, "curated");
+        // Both missing entries are skipped, so the row falls back to `idle`
+        // rather than keeping the candidate picture.
+        assert_eq!(
+            slot(&index, "home").rest.as_deref(),
+            Some("skins/miku/idle.png")
+        );
+        assert_eq!(
+            slot(&index, "home").follower.as_deref(),
+            Some("skins/miku/idle.png")
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn empty_skin_reports_none() {
+        let root = temp_root("empty");
+        let index = sidebar_asset_index("miku", &root);
+        assert_eq!(index.source, "none");
+        assert!(index.nav.values().all(|slot| slot.rest.is_none()));
+        assert!(index.shared.is_empty());
+        assert!(index.backgrounds.is_empty());
+        assert!(index.sidebar_background.is_none());
+        assert!(index.hero.is_none());
+        assert!(index.idle.is_none());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn curated_hero_and_idle_slots_are_exposed() {
+        let root = temp_root("curated-hero");
+        write(&root, "skins/miku/hero.png");
+        write(&root, "skins/miku/follower-idle.png");
+        std::fs::write(
+            root.join("skins/miku/manifest.json"),
+            r#"{
+                "hero": "hero.png",
+                "nav": { "home": { "rest": "follower-idle.png" } },
+                "follower": { "idle": "follower-idle.png" }
+            }"#,
+        )
+        .expect("manifest");
+
+        let index = sidebar_asset_index("miku", &root);
+        assert_eq!(index.source, "curated");
+        assert_eq!(index.hero.as_deref(), Some("skins/miku/hero.png"));
+        assert_eq!(index.idle.as_deref(), Some("skins/miku/follower-idle.png"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn nav_home_hero_and_missing_slots_are_skipped() {
+        let root = temp_root("curated-hero-nav");
+        write(&root, "skins/miku/nav-hero.png");
+        std::fs::write(
+            root.join("skins/miku/manifest.json"),
+            r#"{
+                "nav": { "home": { "hero": "nav-hero.png" } },
+                "follower": { "idle": "missing-idle.png" },
+                "items": [{ "nav": "home", "file": "missing-follower.png" }]
+            }"#,
+        )
+        .expect("manifest");
+
+        let index = sidebar_asset_index("miku", &root);
+        // The hero slot resolved, so the manifest counts as used …
+        assert_eq!(index.hero.as_deref(), Some("skins/miku/nav-hero.png"));
+        // … while the entries pointing at missing files are skipped.
+        assert!(index.idle.is_none());
+        assert!(slot(&index, "home").follower.is_none());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+#[cfg(test)]
+mod window_config_tests {
+    use super::*;
+
+    /// Reads the shipped configuration through the manifest directory, so the
+    /// test does not depend on the working directory `cargo test` happens to
+    /// be started from.
+    fn window_config(label: &str) -> serde_json::Value {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tauri.conf.json");
+        let raw = std::fs::read_to_string(&path).expect("tauri.conf.json");
+        let value: serde_json::Value = serde_json::from_str(&raw).expect("json");
+        let windows = value["app"]["windows"].as_array().expect("windows");
+        windows
+            .iter()
+            .find(|window| window["label"] == label)
+            .cloned()
+            .expect("window")
+    }
+
+    #[test]
+    fn webview2_state_combines_both_probes() {
+        let version = |v: &str| Webview2Probe::Version(v.to_string());
+        // A usable version from either path wins.
+        assert_eq!(
+            webview2_state(Webview2Probe::Unavailable, version("120.0.2210.91")),
+            Webview2State::Present("120.0.2210.91".to_string())
+        );
+        assert_eq!(
+            webview2_state(version("120.0.2210.91"), version("0.0.0.0")),
+            Webview2State::Present("120.0.2210.91".to_string())
+        );
+        // Neither path could answer: unknown, and unknown never blocks.
+        assert_eq!(
+            webview2_state(Webview2Probe::Unavailable, Webview2Probe::Unavailable),
+            Webview2State::Unknown
+        );
+        // A definitive "not installed" or a placeholder version is missing.
+        assert_eq!(
+            webview2_state(Webview2Probe::NotInstalled, Webview2Probe::Unavailable),
+            Webview2State::Missing
+        );
+        assert_eq!(
+            webview2_state(Webview2Probe::Unavailable, version("0.0.0.0")),
+            Webview2State::Missing
+        );
+        assert_eq!(
+            webview2_state(Webview2Probe::Unavailable, version("   ")),
+            Webview2State::Missing
+        );
+    }
+
+    /// The main window must not be created by Tauri before `setup`: it would
+    /// start white and only receive the skin colour afterwards, which is the
+    /// cold start white frame. `setup` builds it from the very same config
+    /// entry with the skin background colour.
+    ///
+    /// A window added later with `create: true` is still built by Tauri before
+    /// `setup` and will flash white; it has to join the `setup` loop instead.
+    #[test]
+    fn main_window_is_built_by_setup() {
+        let main = window_config("main");
+        assert_eq!(main["create"], serde_json::Value::Bool(false));
+        // The rest of the window contract must stay in the config entry.
+        assert_eq!(main["title"], "Seraphine");
+        assert_eq!(main["width"], 1134);
+        assert_eq!(main["height"], 826);
+        assert_eq!(main["minWidth"], 960);
+        assert_eq!(main["minHeight"], 640);
+        assert_eq!(main["center"], true);
+        assert_eq!(main["decorations"], false);
+        assert_eq!(main["shadow"], true);
+        assert_eq!(main["transparent"], false);
+    }
+
+    /// A configuration that cannot be read must still give the window a
+    /// background: `ConfigStore::peek` is a `try_read` and yields `None` while
+    /// a writer holds the lock.
+    #[test]
+    fn startup_colour_never_leaves_the_window_white() {
+        // No configuration at all: the default miku canvas colour.
+        assert_eq!(
+            startup_window_color(None),
+            Some(tauri::window::Color(0xED, 0xFB, 0xF8, 0xFF))
+        );
+
+        // A known skin keeps its own colour …
+        let mut config = AppConfig::default();
+        config.theme.skin = "star".into();
+        assert_eq!(
+            startup_window_color(Some(&config)),
+            Some(tauri::window::Color(0xF4, 0xF0, 0xFF, 0xFF))
+        );
+
+        // … and "none" still leaves the transparent path alone.
+        config.theme.skin = "none".into();
+        assert_eq!(startup_window_color(Some(&config)), None);
     }
 }

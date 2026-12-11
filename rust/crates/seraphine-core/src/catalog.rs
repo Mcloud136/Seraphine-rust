@@ -329,6 +329,12 @@ fn web_spells(snapshot: &Value) -> Value {
     )
 }
 
+/// Encodes bytes as a data URL for the web view.
+pub fn data_url(mime: &str, bytes: &[u8]) -> String {
+    let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+    format!("data:{mime};base64,{encoded}")
+}
+
 /// Fetches an LCU asset and returns it as a data URL for the web view.
 pub async fn asset_data_url(session: &SessionManager, path: &str) -> Result<String, CoreError> {
     if !path.starts_with(ASSET_PREFIX) {
@@ -351,8 +357,7 @@ pub async fn asset_data_url(session: &SessionManager, path: &str) -> Result<Stri
     } else {
         "image/png"
     };
-    let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
-    Ok(format!("data:{mime};base64,{encoded}"))
+    Ok(data_url(mime, &bytes))
 }
 
 #[cfg(test)]

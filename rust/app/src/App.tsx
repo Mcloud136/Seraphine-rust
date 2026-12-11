@@ -3,19 +3,15 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
-  Badge,
   Button,
   Caption1,
   Divider,
   FluentProvider,
   MessageBar,
   MessageBarBody,
-  Spinner,
-  Subtitle1,
   Tab,
   TabList,
   Text,
-  Title3,
   makeStyles,
   tokens,
 } from "@fluentui/react-components";
@@ -28,7 +24,6 @@ import {
   HomeRegular,
   OptionsRegular,
   PuzzlePieceRegular,
-  PersonRegular,
   SearchRegular,
   SettingsRegular,
   SquareRegular,
@@ -37,7 +32,7 @@ import {
   WrenchRegular,
 } from "@fluentui/react-icons";
 import SearchPage, { type SearchRequest } from "./SearchPage";
-import HomePage from "./HomePage";
+import HomePage, { type HomeCareer } from "./HomePage";
 import GameFunctionsPage from "./GameFunctionsPage";
 import { friendlyError } from "./errors";
 import GameInfoPage from "./GameInfoPage";
@@ -45,8 +40,35 @@ import TftPage from "./TftPage";
 import OpggPage from "./OpggPage";
 import SettingsPage from "./SettingsPage";
 import AuxiliaryPage from "./AuxiliaryPage";
+import { SidebarBackground } from "./SidebarBackground";
+import { loadWindowBackground } from "./windowBackground";
+import { SidebarChibi } from "./SidebarChibi";
+import { SidebarFollower } from "./SidebarFollower";
+import { FOLLOWER_SIZE } from "./followerLayout";
+import {
+  SIDEBAR_NAV_IDS,
+  loadSidebarArt,
+  type SidebarArt,
+  type SidebarNavId,
+} from "./sidebarArt";
 import type { AppConfig } from "./config";
-import { applyZoom, buildTheme } from "./theme";
+import {
+  applyMotion,
+  cacheAnimationMode,
+  motionForConfig,
+  readSystemReduced,
+  resolveAnimationMode,
+  subscribeSystemReduced,
+} from "./motion";
+import {
+  applySkin,
+  applyZoom,
+  buildTheme,
+  cachedSkin,
+  clearFirstPaintBackground,
+  resolveSkin,
+  usesDarkMode,
+} from "./theme";
 
 interface SessionStatus {
   connected: boolean;
@@ -59,44 +81,6 @@ interface SessionStatus {
   websocketReconnects: number;
 }
 
-interface Summoner {
-  gameName?: string;
-  tagLine?: string;
-  displayName?: string;
-  summonerLevel?: number;
-  profileIconId?: number;
-  puuid?: string;
-}
-
-interface RankedEntry {
-  tier?: string;
-  division?: string;
-  leaguePoints?: number;
-  wins?: number;
-  losses?: number;
-}
-
-interface MatchSummary {
-  gameId: number;
-  queueId: number;
-  queueName: string;
-  gameMode: string;
-  gameCreation: number;
-  gameDuration: number;
-  championId: number;
-  championName: string;
-  win: boolean;
-  kills: number;
-  deaths: number;
-  assists: number;
-}
-
-interface CareerPayload {
-  summoner: Summoner;
-  ranked: { queueMap?: Record<string, RankedEntry> } | null;
-  matches: MatchSummary[];
-}
-
 type SessionEventPayload =
   | { type: "connected"; info: { pid: number } }
   | { type: "disconnected"; reason: string }
@@ -106,16 +90,32 @@ type SessionEventPayload =
 const useStyles = makeStyles({
   root: {
     height: "100vh",
+    position: "relative",
     display: "grid",
-    gridTemplateRows: "36px 1fr",
+    gridTemplateRows: "1fr",
     color: tokens.colorNeutralForeground1,
   },
+  // Immersive title bar: no band of its own, it floats over the body and the
+  // backgrounds below run all the way to the top of the window.
   titlebar: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    height: "36px",
+    zIndex: 3,
     display: "flex",
     alignItems: "center",
     justifyContent: "space-between",
     paddingLeft: "14px",
-    borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
+    background: "transparent",
+    color: "var(--s-text-primary)",
+  },
+  titlebarText: { color: "var(--s-text-primary)" },
+  titlebarButton: {
+    color: "var(--s-text-primary)",
+    ":hover": { background: "var(--s-control-hover)", color: "var(--s-text-primary)" },
+    ":active": { background: "var(--s-control-active)", color: "var(--s-text-primary)" },
   },
   brand: {
     display: "flex",
@@ -152,18 +152,68 @@ const useStyles = makeStyles({
     gridTemplateColumns: "200px 1fr",
     minHeight: 0,
   },
-  sidebar: {
-    padding: "10px",
+  sidebarShell: {
+    position: "relative",
+    overflow: "hidden",
+    // The rail runs under the floating title bar. The 36px clearance is a
+    // non-scrolling spacer inside the shell, so a scrolled row can never slide
+    // under the drag region.
+    padding: "10px 0",
     borderRight: `1px solid ${tokens.colorNeutralStroke2}`,
+    display: "flex",
+    flexDirection: "column",
+    minHeight: 0,
+  },
+  sidebarTopSpacer: {
+    height: "36px",
+    flexShrink: 0,
+  },
+  sidebarInner: {
+    position: "relative",
+    zIndex: 1,
     display: "flex",
     flexDirection: "column",
     gap: "6px",
     minHeight: 0,
+    flex: 1,
+    // The scrolling element; the horizontal padding keeps the widened selected
+    // row inside its padding box, so no horizontal scrollbar appears.
+    paddingInline: "10px",
+    overflowY: "auto",
+  },
+  navTab: {
+    position: "relative",
+    minHeight: "40px",
+    width: "100%",
+    minWidth: 0,
+    borderRadius: "10px",
+    // The selected background is painted by the row's own `::before`; the row
+    // itself grows and pushes its neighbours (see styles.css).
+    "&[aria-selected='true']": {
+      color: "var(--c-nav-item-active-text, var(--s-text-primary))",
+      fontWeight: 700,
+    },
+  },
+  sidebarFooter: {
+    display: "flex",
+    flexDirection: "column",
+    gap: "6px",
+    // No panel: the rail background runs straight through to the buttons.
+    padding: "4px 2px 8px",
+    background: "transparent",
   },
   navSpacer: {
     flex: 1,
   },
+  contentWrap: {
+    display: "flex",
+    flexDirection: "column",
+    minHeight: 0,
+    // Non-scrolling spacer for the floating title bar.
+    paddingTop: "36px",
+  },
   content: {
+    flex: 1,
     padding: "24px 28px",
     overflowY: "auto",
     minHeight: 0,
@@ -215,7 +265,7 @@ const useStyles = makeStyles({
     gap: "12px",
     alignItems: "center",
     padding: "10px 12px",
-    borderRadius: "8px",
+    borderRadius: "10px",
     background: tokens.colorNeutralBackground2,
     borderLeftWidth: "3px",
     borderLeftStyle: "solid",
@@ -230,7 +280,8 @@ const useStyles = makeStyles({
   },
   toggleButton: {
     alignSelf: "flex-start",
-    minWidth: "32px",
+    minWidth: "40px",
+    minHeight: "40px",
   },
   actionsRow: {
     display: "flex",
@@ -241,9 +292,17 @@ const useStyles = makeStyles({
     paddingBottom: "4px",
   },
   actionRound: {
-    minWidth: "34px",
-    width: "34px",
-    height: "34px",
+    minWidth: "40px",
+    width: "40px",
+    height: "40px",
+    // Ghost buttons: transparent, one faint border, secondary icon.
+    background: "transparent !important",
+    border: "1px solid var(--s-border-strong) !important",
+    color: "var(--s-text-secondary) !important",
+    ":hover": {
+      background: "var(--s-bg-surface-soft) !important",
+      color: "var(--s-text-secondary) !important",
+    },
   },
   championIcon: {
     width: "40px",
@@ -260,7 +319,7 @@ const useStyles = makeStyles({
     color: tokens.colorNeutralForeground3,
   },
   sidebarCaption: {
-    color: tokens.colorNeutralForeground3,
+    color: "var(--s-text-muted)",
     whiteSpace: "nowrap",
     overflow: "hidden",
     textOverflow: "ellipsis",
@@ -280,42 +339,31 @@ function connectionLabel(status: SessionStatus | null): string {
   return `已连接 · ${status.server || "未知区服"}`;
 }
 
-function formatDuration(seconds: number): string {
-  if (!seconds) return "--:--";
-  const minutes = Math.floor(seconds / 60);
-  const rest = seconds % 60;
-  return `${minutes}:${String(rest).padStart(2, "0")}`;
-}
+/** Sidebar navigation, in display order. */
+const NAV_ITEMS: {
+  value: SidebarNavId;
+  label: string;
+  icon: React.ReactElement;
+}[] = [
+  { value: "home", label: "首页", icon: <HomeRegular /> },
+  { value: "search", label: "搜索信息", icon: <SearchRegular /> },
+  { value: "gameinfo", label: "对局信息", icon: <GamesRegular /> },
+  { value: "functions", label: "游戏功能", icon: <OptionsRegular /> },
+  { value: "opgg", label: "OP.GG", icon: <TrophyRegular /> },
+  { value: "tft", label: "云顶之弈", icon: <PuzzlePieceRegular /> },
+  { value: "auxiliary", label: "辅助工具", icon: <WrenchRegular /> },
+  { value: "settings", label: "设置", icon: <SettingsRegular /> },
+];
 
-function formatTime(epochMs: number): string {
-  if (!epochMs) return "";
-  return new Date(epochMs).toLocaleString("zh-CN", {
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
 
-function rankText(entry: RankedEntry | undefined): string {
-  if (!entry || !entry.tier) return "未定级";
-  return `${entry.tier} ${entry.division ?? ""}`.trim();
-}
 
-function winRate(entry: RankedEntry | undefined): string {
-  if (!entry) return "";
-  const wins = entry.wins ?? 0;
-  const losses = entry.losses ?? 0;
-  const total = wins + losses;
-  if (!total) return "";
-  return `${Math.round((wins / total) * 100)}% · ${wins}胜 ${losses}负`;
-}
+
 
 export default function App() {
   const styles = useStyles();
   const [config, setConfig] = useState<AppConfig | null>(null);
   const [status, setStatus] = useState<SessionStatus | null>(null);
-  const [career, setCareer] = useState<CareerPayload | null>(null);
+  const [career, setCareer] = useState<HomeCareer | null>(null);
   const [icons, setIcons] = useState<Record<number, string>>({});
   const [profileIcon, setProfileIcon] = useState("");
   const [error, setError] = useState("");
@@ -326,8 +374,11 @@ export default function App() {
   const [searchRequest, setSearchRequest] = useState<SearchRequest | null>(
     null,
   );
+  const [sidebarArt, setSidebarArt] = useState<SidebarArt | null>(null);
+  const [reactNonce, setReactNonce] = useState(0);
   const searchNonce = useRef(0);
-  const contentRef = useRef<HTMLElement | null>(null);
+  const contentRef = useRef<HTMLDivElement | null>(null);
+  const [sidebarInner, setSidebarInner] = useState<HTMLDivElement | null>(null);
 
   // Keep each tab at the top: the content area is the scroll container, so
   // switching from a scrolled page would otherwise open the next tab mid-page.
@@ -343,12 +394,118 @@ export default function App() {
     [],
   );
 
-  const dark = config?.theme.themeMode?.toLowerCase() === "dark";
+  const dark = usesDarkMode(config);
+  // Without a configuration the cached skin keeps the first paint consistent.
+  const skin = config ? resolveSkin(config) : cachedSkin();
+  const showArt = config?.theme.showArt !== false;
+  const ownQuery = useMemo(() => {
+    if (!career) return "";
+    const name = career.summoner.gameName ?? career.summoner.displayName ?? "";
+    if (career.summoner.puuid) return career.summoner.puuid;
+    return name
+      ? `${name}${career.summoner.tagLine ? `#${career.summoner.tagLine}` : ""}`
+      : "";
+  }, [career]);
   const theme = useMemo(() => buildTheme(config), [config]);
+
+  useEffect(() => {
+    applySkin(skin);
+  }, [skin]);
+
+  // The animation switch follows the system preference unless the user chose
+  // 「始终开启」. The resolved value is published on the root element, where the
+  // stylesheet reads it, so the system setting itself is never modified.
+  const [systemReduced, setSystemReduced] = useState(readSystemReduced);
+  useEffect(() => subscribeSystemReduced(setSystemReduced), []);
+  const motion = motionForConfig(config, systemReduced);
+  useEffect(() => {
+    applyMotion(motion);
+  }, [motion]);
+  // Cache the mode only once the configuration is known, so a launch that has
+  // not read it yet cannot overwrite the stored choice with the default.
+  useEffect(() => {
+    if (!config) return;
+    cacheAnimationMode(
+      resolveAnimationMode(config.personalization.animationMode),
+    );
+  }, [config]);
+
+  useEffect(() => {
+    clearFirstPaintBackground();
+  }, []);
+
+  // Artwork is only fetched once the configuration is known, so a disabled
+  // 「主题立绘」 never reads a file or builds a data URL.
+  const artEnabled = config !== null && showArt;
+  const [windowBgUrl, setWindowBgUrl] = useState<string | null>(null);
+
+  // D v1: one whole-window backdrop per skin. Disabled 「主题立绘」 keeps the
+  // layer off *and* never reads the file.
+  useEffect(() => {
+    if (!artEnabled) {
+      setWindowBgUrl(null);
+      return;
+    }
+    let disposed = false;
+    void loadWindowBackground(skin).then((url) => {
+      if (!disposed) setWindowBgUrl(url);
+    });
+    return () => {
+      disposed = true;
+    };
+  }, [skin, artEnabled]);
+
+  useEffect(() => {
+    if (!artEnabled) {
+      setSidebarArt(null);
+      return;
+    }
+    let disposed = false;
+    void loadSidebarArt(skin).then((art) => {
+      if (!disposed) setSidebarArt(art);
+    });
+    return () => {
+      disposed = true;
+    };
+  }, [skin, artEnabled]);
+
+  const restUrl = useCallback(
+    (id: SidebarNavId) =>
+      artEnabled ? (sidebarArt?.nav[id]?.rest ?? null) : null,
+    [artEnabled, sidebarArt],
+  );
+  const followerUrl = useCallback(
+    (id: SidebarNavId) =>
+      artEnabled ? (sidebarArt?.nav[id]?.follower ?? null) : null,
+    [artEnabled, sidebarArt],
+  );
+  const navBackgroundUrl = useCallback(
+    (id: SidebarNavId) =>
+      artEnabled ? (sidebarArt?.nav[id]?.background ?? null) : null,
+    [artEnabled, sidebarArt],
+  );
+  const navId = (SIDEBAR_NAV_IDS as readonly string[]).includes(tab)
+    ? (tab as SidebarNavId)
+    : "home";
 
   useEffect(() => {
     void applyZoom(config?.personalization.dpiScale);
   }, [config?.personalization.dpiScale]);
+
+  useEffect(() => {
+    let disposed = false;
+    const unlisten = listen("config://changed", () => {
+      void invoke<AppConfig>("config_get")
+        .then((value) => {
+          if (!disposed) setConfig(value);
+        })
+        .catch(() => undefined);
+    }).catch(() => () => {});
+    return () => {
+      disposed = true;
+      void unlisten.then((stop) => stop());
+    };
+  }, []);
 
   const refreshStatus = useCallback(async () => {
     try {
@@ -365,14 +522,16 @@ export default function App() {
     }
   }, []);
 
+  const careerSeq = useRef(0);
   const refreshCareer = useCallback(async () => {
+    const token = ++careerSeq.current;
     try {
-      const data = await invoke<CareerPayload>("career_overview");
-      setCareer(data);
+      const data = await invoke<HomeCareer>("career_overview");
+      if (token === careerSeq.current) setCareer(data);
     } catch (cause) {
-      setError(
-        friendlyError(cause, "读取战绩失败，请稍后重试。"),
-      );
+      if (token === careerSeq.current) {
+        setError(friendlyError(cause, "读取战绩失败，请稍后重试。"));
+      }
     }
   }, []);
 
@@ -385,6 +544,18 @@ export default function App() {
       setError(
         friendlyError(cause, "连接或读取数据失败，请稍后重试。"),
       );
+    } finally {
+      setConnecting(false);
+    }
+  }, [refreshStatus]);
+
+  const disconnect = useCallback(async () => {
+    setConnecting(true);
+    try {
+      await invoke("session_disconnect");
+      await refreshStatus();
+    } catch (cause) {
+      setError(friendlyError(cause, "断开连接失败，请稍后重试。"));
     } finally {
       setConnecting(false);
     }
@@ -417,7 +588,7 @@ export default function App() {
           ),
         );
       }
-    });
+    }).catch(() => () => {});
 
     void refreshStatus();
     const timer = window.setInterval(() => void refreshStatus(), 5000);
@@ -429,7 +600,7 @@ export default function App() {
   }, [refreshStatus]);
 
   useEffect(() => {
-    if (!status?.connected || tab !== "career") return;
+    if (!status?.connected || tab !== "home") return;
     void refreshCareer();
     const timer = window.setInterval(() => void refreshCareer(), 60_000);
     return () => window.clearInterval(timer);
@@ -475,32 +646,19 @@ export default function App() {
     };
   }, [career?.summoner.profileIconId]);
 
-  const solo = career?.ranked?.queueMap?.RANKED_SOLO_5x5;
-  const flex = career?.ranked?.queueMap?.RANKED_FLEX_SR;
-  const summonerName =
-    career?.summoner.gameName ??
-    career?.summoner.displayName ??
-    "未获取召唤师";
-  const ownQuery =
-    career?.summoner.puuid ||
-    (career
-      ? `${summonerName}${career.summoner.tagLine ? `#${career.summoner.tagLine}` : ""}`
-      : "");
-
   return (
     <FluentProvider theme={theme} style={{ height: "100%" }}>
-      <div
-        className={styles.root}
-        style={{
-          backgroundColor: dark
-            ? "rgba(30, 30, 30, 0.80)"
-            : "rgba(247, 247, 247, 0.80)",
-        }}
-      >
-        <div className={styles.titlebar} data-tauri-drag-region>
+      <div className={`${styles.root} ${dark ? "appRootDark" : "appRoot"}`}>
+        {windowBgUrl ? (
+          <div className="windowBg" aria-hidden="true">
+            <img src={windowBgUrl} alt="" decoding="async" />
+            <div className="windowBgScrim" />
+          </div>
+        ) : null}
+        <div className={`${styles.titlebar} titlebarScrim`} data-tauri-drag-region>
           <div className={styles.brand}>
             <Text className={styles.brandTitle}>SERAPHINE</Text>
-            <Caption1 className={styles.muted}>Rust</Caption1>
+            <Caption1 className={styles.titlebarText}>Rust</Caption1>
           </div>
           <div className={styles.titlebarRight}>
             <div className={styles.connection}>
@@ -512,25 +670,30 @@ export default function App() {
                     : tokens.colorPaletteRedBackground3,
                 }}
               />
-              <Caption1>{connectionLabel(status)}</Caption1>
+              <Caption1 className={styles.titlebarText}>
+                {connectionLabel(status)}
+              </Caption1>
             </div>
             <Button
               appearance="subtle"
-              className={styles.controlButton}
+              className={`${styles.controlButton} ${styles.titlebarButton}`}
+              style={{ color: "var(--s-text-primary)" }}
               icon={<SubtractRegular />}
               aria-label="最小化"
               onClick={() => void getCurrentWindow().minimize()}
             />
             <Button
               appearance="subtle"
-              className={styles.controlButton}
+              className={`${styles.controlButton} ${styles.titlebarButton}`}
+              style={{ color: "var(--s-text-primary)" }}
               icon={<SquareRegular />}
               aria-label="最大化"
               onClick={() => void getCurrentWindow().toggleMaximize()}
             />
             <Button
               appearance="subtle"
-              className={styles.controlButton}
+              className={`${styles.controlButton} ${styles.titlebarButton}`}
+              style={{ color: "var(--s-text-primary)" }}
               icon={<DismissRegular />}
               aria-label="关闭"
               onClick={() => void getCurrentWindow().close()}
@@ -539,341 +702,196 @@ export default function App() {
         </div>
 
         <div
-          className={styles.body}
+          className={`${styles.body} appBody`}
           style={{
-            gridTemplateColumns: collapsed ? "64px 1fr" : "128px 1fr",
+            gridTemplateColumns: collapsed ? "64px 1fr" : "200px 1fr",
           }}
         >
-          <nav className={styles.sidebar}>
-            <Button
-              appearance="subtle"
-              className={styles.toggleButton}
-              icon={
-                collapsed ? <ChevronRightRegular /> : <ChevronLeftRegular />
-              }
-              aria-label={collapsed ? "展开导航" : "收起导航"}
-              onClick={() => setCollapsed((value) => !value)}
+          <nav
+            className={`${styles.sidebarShell} sidebarShell`}
+            data-collapsed={collapsed}
+          >
+            <div className={styles.sidebarTopSpacer} aria-hidden="true" />
+            <SidebarBackground
+              skin={skin}
+              baseUrl={artEnabled ? (sidebarArt?.sidebarBackground ?? null) : null}
+              navBackgroundUrl={navBackgroundUrl(navId)}
+              navArtUrl={followerUrl(navId)}
+              silhouetteUrl={restUrl(navId)}
             />
-            <TabList
-              vertical
-              selectedValue={tab}
-              onTabSelect={(_, data) => setTab(String(data.value))}
-            >
-              <Tab
-                value="home"
-                icon={<HomeRegular />}
-                title="首页"
-                style={collapsed ? { minWidth: 0 } : undefined}
-              >
-                {!collapsed && "首页"}
-              </Tab>
-              <Tab
-                value="career"
-                icon={<PersonRegular />}
-                title="个人信息"
-                style={collapsed ? { minWidth: 0 } : undefined}
-              >
-                {!collapsed && "个人信息"}
-              </Tab>
-              <Tab
-                value="search"
-                icon={<SearchRegular />}
-                title="搜索信息"
-                style={collapsed ? { minWidth: 0 } : undefined}
-              >
-                {!collapsed && "搜索信息"}
-              </Tab>
-              <Tab
-                value="gameinfo"
-                icon={<GamesRegular />}
-                title="对局信息"
-                style={collapsed ? { minWidth: 0 } : undefined}
-              >
-                {!collapsed && "对局信息"}
-              </Tab>
-              <Tab
-                value="functions"
-                icon={<OptionsRegular />}
-                title="游戏功能"
-                style={collapsed ? { minWidth: 0 } : undefined}
-              >
-                {!collapsed && "游戏功能"}
-              </Tab>
-              <Tab
-                value="opgg"
-                icon={<TrophyRegular />}
-                title="OP.GG"
-                style={collapsed ? { minWidth: 0 } : undefined}
-              >
-                {!collapsed && "OP.GG"}
-              </Tab>
-              <Tab
-                value="tft"
-                icon={<PuzzlePieceRegular />}
-                title="云顶之弈"
-                style={collapsed ? { minWidth: 0 } : undefined}
-              >
-                {!collapsed && "云顶之弈"}
-              </Tab>
-              <Tab
-                value="auxiliary"
-                icon={<WrenchRegular />}
-                title="辅助工具"
-                style={collapsed ? { minWidth: 0 } : undefined}
-              >
-                {!collapsed && "辅助工具"}
-              </Tab>
-              <Tab
-                value="settings"
-                icon={<SettingsRegular />}
-                title="设置"
-                style={collapsed ? { minWidth: 0 } : undefined}
-              >
-                {!collapsed && "设置"}
-              </Tab>
-            </TabList>
-            <div className={styles.navSpacer} />
-            <Divider />
             <div
-              className={styles.actionsRow}
-              style={{ flexDirection: collapsed ? "column" : "row" }}
+              className={`${styles.sidebarInner} sidebarInner`}
+              ref={setSidebarInner}
             >
               <Button
-                appearance="outline"
-                shape="circular"
-                className={styles.actionRound}
-                icon={<WrenchRegular />}
-                title="一键修复客户端（窗口 + 无限加载）"
-                aria-label="一键修复客户端（窗口 + 无限加载）"
-                disabled={repairBusy}
-                onClick={() => {
-                  if (repairBusy) return;
-                  setRepairBusy(true);
-                  void invoke<{ launched?: boolean; playAgain?: string }>(
-                    "repair_client",
-                    {
-                      operationId: crypto.randomUUID(),
-                    },
-                  )
-                    .then((result) => {
-                      if (result?.launched === false) {
-                        const message =
-                          result.playAgain === "ok"
-                            ? "已返回大厅；窗口修复未启动（需要管理员权限）。"
-                            : result.playAgain === "failed"
-                              ? "返回大厅失败；窗口修复未启动（需要管理员权限）。"
-                              : "当前阶段未执行返回大厅；窗口修复未启动（需要管理员权限）。";
-                        setError(message);
-                      }
-                    })
-                    .catch((cause) =>
-                      setError(
-                        friendlyError(cause, "操作失败，请稍后重试。"),
-                      ),
-                    )
-                    .finally(() => setRepairBusy(false));
-                }}
+                appearance="subtle"
+                className={styles.toggleButton}
+                icon={
+                  collapsed ? <ChevronRightRegular /> : <ChevronLeftRegular />
+                }
+                aria-label={collapsed ? "展开导航" : "收起导航"}
+                onClick={() => setCollapsed((value) => !value)}
               />
-              <Button
-                appearance="outline"
-                shape="circular"
-                className={styles.actionRound}
-                icon={<ArrowClockwiseRegular />}
-                title="重启客户端"
-                aria-label="重启客户端"
-                onClick={() => {
-                  void invoke("write_lcu", {
-                    operationId: crypto.randomUUID(),
-                    method: "POST",
-                    path: "/riotclient/kill-and-restart-ux",
-                    data: null,
-                  }).catch((cause) =>
-                    setError(
-                      friendlyError(cause, "操作失败，请稍后重试。"),
-                    ),
-                  );
+              <TabList
+                vertical
+                selectedValue={tab}
+                onTabSelect={(_, data) => {
+                  setTab(String(data.value));
+                  setReactNonce((value) => value + 1);
                 }}
+              >
+                {NAV_ITEMS.map((item) => (
+                  <Tab
+                    key={item.value}
+                    value={item.value}
+                    className={styles.navTab}
+                    icon={collapsed ? undefined : item.icon}
+                    title={item.label}
+                    aria-label={collapsed ? item.label : undefined}
+                  >
+                    {collapsed ? undefined : item.label}
+                    <span className="navChibiSlot" data-nav-chibi={item.value}>
+                      <SidebarChibi
+                        skin={skin}
+                        navId={item.value}
+                        url={restUrl(item.value)}
+                        size={collapsed ? 30 : 32}
+                      />
+                    </span>
+                  </Tab>
+                ))}
+              </TabList>
+              <div className={styles.navSpacer} />
+              <div className={`${styles.sidebarFooter} sidebarFooter`}>
+                <Divider />
+                <div
+                  className={styles.actionsRow}
+                  style={{ flexDirection: collapsed ? "column" : "row" }}
+                >
+                  <Button
+                    appearance="transparent"
+                    shape="circular"
+                    className={styles.actionRound}
+                    icon={<WrenchRegular />}
+                    title="一键修复客户端（窗口 + 无限加载）"
+                    aria-label="一键修复客户端（窗口 + 无限加载）"
+                    disabled={repairBusy}
+                    onClick={() => {
+                      if (repairBusy) return;
+                      setRepairBusy(true);
+                      void invoke<{ launched?: boolean; playAgain?: string }>(
+                        "repair_client",
+                        {
+                          operationId: crypto.randomUUID(),
+                        },
+                      )
+                        .then((result) => {
+                          if (result?.launched === false) {
+                            const message =
+                              result.playAgain === "ok"
+                                ? "已返回大厅；窗口修复未启动（需要管理员权限）。"
+                                : result.playAgain === "failed"
+                                  ? "返回大厅失败；窗口修复未启动（需要管理员权限）。"
+                                  : "当前阶段未执行返回大厅；窗口修复未启动（需要管理员权限）。";
+                            setError(message);
+                          }
+                        })
+                        .catch((cause) =>
+                          setError(
+                            friendlyError(cause, "操作失败，请稍后重试。"),
+                          ),
+                        )
+                        .finally(() => setRepairBusy(false));
+                    }}
+                  />
+                  <Button
+                    appearance="transparent"
+                    shape="circular"
+                    className={styles.actionRound}
+                    icon={<ArrowClockwiseRegular />}
+                    title="重启客户端"
+                    aria-label="重启客户端"
+                    onClick={() => {
+                      void invoke("write_lcu", {
+                        operationId: crypto.randomUUID(),
+                        method: "POST",
+                        path: "/riotclient/kill-and-restart-ux",
+                        data: null,
+                      }).catch((cause) =>
+                        setError(
+                          friendlyError(cause, "操作失败，请稍后重试。"),
+                        ),
+                      );
+                    }}
+                  />
+                </div>
+                {!collapsed && (
+                  <>
+                    {status?.connected ? (
+                      <>
+                        <Caption1
+                          className={styles.sidebarCaption}
+                          title={`PID ${status.pid} · 事件 ${status.websocketReceived}`}
+                        >
+                          PID {status.pid} · 事件 {status.websocketReceived}
+                        </Caption1>
+                        <Caption1
+                          className={styles.sidebarCaption}
+                          title={`epoch ${status.epoch} · 重连 ${status.websocketReconnects}`}
+                        >
+                          epoch {status.epoch} · 重连 {status.websocketReconnects}
+                        </Caption1>
+                      </>
+                    ) : (
+                      <Caption1
+                        className={styles.sidebarCaption}
+                        title="等待英雄联盟客户端"
+                      >
+                        等待英雄联盟客户端
+                      </Caption1>
+                    )}
+                  </>
+                )}
+              </div>
+              <SidebarFollower
+                container={sidebarInner}
+                navId={navId}
+                url={followerUrl(navId)}
+                skin={skin}
+                size={collapsed ? FOLLOWER_SIZE.collapsed : FOLLOWER_SIZE.expanded}
+                reactNonce={reactNonce}
+                layoutKey={collapsed ? "collapsed" : "expanded"}
               />
             </div>
-            {!collapsed && (
-              <>
-                {status?.connected ? (
-                  <>
-                    <Caption1
-                      className={styles.sidebarCaption}
-                      title={`PID ${status.pid} · 事件 ${status.websocketReceived}`}
-                    >
-                      PID {status.pid} · 事件 {status.websocketReceived}
-                    </Caption1>
-                    <Caption1
-                      className={styles.sidebarCaption}
-                      title={`epoch ${status.epoch} · 重连 ${status.websocketReconnects}`}
-                    >
-                      epoch {status.epoch} · 重连 {status.websocketReconnects}
-                    </Caption1>
-                  </>
-                ) : (
-                  <Caption1
-                    className={styles.sidebarCaption}
-                    title="等待英雄联盟客户端"
-                  >
-                    等待英雄联盟客户端
-                  </Caption1>
-                )}
-              </>
-            )}
           </nav>
 
-          <main ref={contentRef} className={styles.content}>
+          <main className={styles.contentWrap}>
+            <div ref={contentRef} className={`${styles.content} appContent`}>
             {error && (
               <MessageBar intent="error" style={{ marginBottom: 16 }}>
                 <MessageBarBody>{error}</MessageBarBody>
               </MessageBar>
             )}
 
-            {tab === "home" && <HomePage />}
-
-            {tab === "career" && (
-              <>
-                {!status?.connected ? (
-                  <div className={styles.empty}>
-                    <Title3>等待英雄联盟客户端</Title3>
-                    <Caption1 className={styles.muted}>
-                      启动客户端后会自动连接；也可以手动重试。
-                    </Caption1>
-                    <Button
-                      appearance="primary"
-                      disabled={connecting}
-                      onClick={() => void connect()}
-                    >
-                      {connecting ? "连接中…" : "立即连接"}
-                    </Button>
-                  </div>
-                ) : !career ? (
-                  <div className={styles.empty}>
-                    <Spinner label="读取召唤师数据…" />
-                  </div>
-                ) : (
-                  <>
-                    <header className={styles.header}>
-                      <div className={styles.avatar}>
-                        {profileIcon ? (
-                          <img
-                            src={profileIcon}
-                            alt={summonerName}
-                            style={{ width: "100%", height: "100%", objectFit: "cover" }}
-                          />
-                        ) : (
-                          summonerName.slice(0, 1)
-                        )}
-                      </div>
-                      <div>
-                        <Title3>{summonerName}</Title3>
-                        <Caption1 className={styles.muted}>
-                          {career.summoner.tagLine
-                            ? `#${career.summoner.tagLine} · `
-                            : ""}
-                          等级 {career.summoner.summonerLevel ?? "-"}
-                        </Caption1>
-                      </div>
-                    </header>
-
-                    <section className={styles.rankRow}>
-                      <div className={styles.card}>
-                        <Caption1 className={styles.muted}>单双排</Caption1>
-                        <Subtitle1>{rankText(solo)}</Subtitle1>
-                        <Caption1>
-                          {solo
-                            ? `${solo.leaguePoints ?? 0} LP · ${winRate(solo)}`
-                            : "本赛季暂无数据"}
-                        </Caption1>
-                      </div>
-                      <div className={styles.card}>
-                        <Caption1 className={styles.muted}>灵活组排</Caption1>
-                        <Subtitle1>{rankText(flex)}</Subtitle1>
-                        <Caption1>
-                          {flex
-                            ? `${flex.leaguePoints ?? 0} LP · ${winRate(flex)}`
-                            : "本赛季暂无数据"}
-                        </Caption1>
-                      </div>
-                      <div className={styles.card}>
-                        <Caption1 className={styles.muted}>最近对局</Caption1>
-                        <Subtitle1>{career.matches.length} 场</Subtitle1>
-                        <Caption1>
-                          {career.matches.filter((match) => match.win).length} 胜
-                        </Caption1>
-                      </div>
-                    </section>
-
-                    <Subtitle1 className={styles.sectionTitle}>
-                      对局记录
-                    </Subtitle1>
-                    <div className={styles.matchList}>
-                      {career.matches.map((match) => (
-                        <button
-                          type="button"
-                          key={match.gameId}
-                          className={styles.matchRow}
-                          title="在搜索中查看这一局"
-                          disabled={!ownQuery}
-                          onClick={() =>
-                            openSearch({
-                              query: ownQuery,
-                              gameId: match.gameId,
-                            })
-                          }
-                          style={{
-                            borderLeftColor: match.win
-                              ? tokens.colorPaletteGreenBorder1
-                              : tokens.colorPaletteRedBorder1,
-                          }}
-                        >
-                          {icons[match.championId] ? (
-                            <img
-                              className={styles.championIcon}
-                              src={icons[match.championId]}
-                              alt={match.championName}
-                            />
-                          ) : (
-                            <div className={styles.championIcon} />
-                          )}
-                          <div>
-                            <Text weight="semibold">
-                              {match.championName}
-                            </Text>
-                            <Caption1 className={styles.muted}>
-                              {" "}
-                              · {match.queueName} · {formatTime(match.gameCreation)}
-                            </Caption1>
-                            <div>
-                              <Caption1>
-                                {formatDuration(match.gameDuration)}
-                              </Caption1>
-                            </div>
-                          </div>
-                          <div style={{ textAlign: "right" }}>
-                            <Badge
-                              appearance="tint"
-                              color={match.win ? "success" : "danger"}
-                            >
-                              {match.win ? "胜利" : "失败"}
-                            </Badge>
-                            <div className={styles.kda}>
-                              {match.kills} / {match.deaths} / {match.assists}
-                            </div>
-                          </div>
-                        </button>
-                      ))}
-                      {career.matches.length === 0 && (
-                        <Caption1 className={styles.muted}>
-                          暂无对局记录
-                        </Caption1>
-                      )}
-                    </div>
-                  </>
-                )}
-              </>
+            {tab === "home" && (
+              <HomePage
+                status={status}
+                career={career}
+                profileIcon={profileIcon}
+                icons={icons}
+                connecting={connecting}
+                skin={skin}
+                showArt={showArt}
+                homeArtUrl={artEnabled ? (sidebarArt?.home ?? null) : null}
+                homeArtPending={
+                  config === null || (artEnabled && sidebarArt === null)
+                }
+                onConnect={() => void connect()}
+                onDisconnect={() => void disconnect()}
+                onOpenMatch={(gameId) => {
+                  if (ownQuery) openSearch({ query: ownQuery, gameId });
+                }}
+              />
             )}
 
             <div style={{ display: tab === "search" ? undefined : "none" }}>
@@ -940,22 +958,7 @@ export default function App() {
               <AuxiliaryPage connected={Boolean(status?.connected)} />
             )}
 
-            {tab !== "home" &&
-              tab !== "career" &&
-              tab !== "functions" &&
-              tab !== "search" &&
-              tab !== "gameinfo" &&
-              tab !== "tft" &&
-              tab !== "opgg" &&
-              tab !== "settings" &&
-              tab !== "auxiliary" && (
-              <div className={styles.empty}>
-                <Title3>该页面将在后续波次接入</Title3>
-                <Caption1 className={styles.muted}>
-                  当前切片已打通 Rust 会话、配置迁移与职业页真实数据。
-                </Caption1>
-              </div>
-            )}
+            </div>
           </main>
         </div>
       </div>

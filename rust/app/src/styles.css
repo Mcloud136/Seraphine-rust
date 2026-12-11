@@ -7,10 +7,1080 @@ body,
   font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
 }
 
+html,
 body {
-  background: transparent;
+  background: var(--s-bg-canvas, transparent);
 }
 
 * {
   box-sizing: border-box;
+}
+
+/* ---------------------------------------------------------------------------
+ * Theme skins (design.md §3 / tokens.json). Components must reference the
+ * semantic variables below — never the primitive palette directly.
+ * The default skin is miku; other skins only override what differs.
+ * ------------------------------------------------------------------------- */
+:root,
+:root[data-skin="miku"] {
+  --s-bg-canvas: #edfbf8;
+  --s-bg-surface: #ffffff;
+  --s-bg-surface-soft: #f4fffc;
+  --s-bg-titlebar: linear-gradient(90deg, #39c5bb, #5fe0d2);
+  --s-text-primary: #0e3b3a;
+  --s-text-secondary: #2e5b57;
+  --s-text-muted: #4f7a75;
+  --s-text-on-titlebar: #08312f;
+  --s-accent: #39c5bb;
+  --s-accent-deep: #14746c;
+  --s-accent-soft: #8ff0e6;
+  --s-accent-2: #ff6fae;
+  --s-accent-2-ink: #b02a6a;
+  --s-border: #cfede9;
+  --s-border-strong: #a9ded7;
+  --s-focus-ring: #14746c;
+  --s-state-success-bg: #d9f8f2;
+  --s-state-success-text: #0b5a53;
+  --s-state-danger-bg: #fce4ea;
+  --s-state-danger-text: #8e1f3b;
+  --s-progress-track: #e5f8f5;
+  --s-progress-fill: linear-gradient(90deg, #39c5bb, #8ff0e6);
+  --s-bg-placeholder: #e5f8f5;
+  --s-shadow-card: 0 10px 24px rgba(20, 116, 108, 0.08);
+  --c-card-radius: 16px;
+  --c-control-radius: 10px;
+  --c-nav-item-active-bg: linear-gradient(120deg, rgba(57, 197, 187, 0.28), rgba(143, 240, 230, 0.36));
+  --c-nav-item-active-text: #08312f;
+
+  /* Sidebar deep customisation: chibi figures + rail backdrop. */
+  --s-chibi-hair: #39c5bb;
+  --s-chibi-hair-2: #7fdcd3;
+  --s-chibi-skin: #fff1e6;
+  --s-chibi-outfit: #14746c;
+  --s-chibi-outfit-alt: #2e8e88;
+  --s-chibi-outfit-2: #e9fbf8;
+  --s-chibi-accent: #ff6fae;
+  --s-chibi-ink: #0e3b3a;
+  --s-chibi-shadow: drop-shadow(0 1px 1.5px rgba(11, 74, 70, 0.42));
+  --s-sidebar-bg: linear-gradient(180deg, #f1fdfa 0%, #e2f8f3 46%, #cdeee8 100%);
+  --s-sidebar-texture: radial-gradient(circle at 1.5px 1.5px, rgba(20, 116, 108, 0.16) 1.4px, transparent 0);
+  --s-sidebar-texture-size: 16px 16px;
+  --s-sidebar-silhouette: #14746c;
+  --s-sidebar-silhouette-opacity: 0.18;
+  --s-sidebar-motif: #14746c;
+  --s-sidebar-motif-opacity: 0.2;
+  --s-sidebar-footer: rgba(255, 255, 255, 0.88);
+  --s-sidebar-scrim: linear-gradient(180deg, rgba(255, 255, 255, 0.74), rgba(255, 255, 255, 0.46));
+  --s-sidebar-glow: rgba(57, 197, 187, 0.55);
+  /* Readability scrim over the home card's blurred ambience. */
+  --s-home-scrim: linear-gradient(90deg, rgba(255, 255, 255, 0.9) 0%, rgba(255, 255, 255, 0.78) 52%, rgba(255, 255, 255, 0.62) 100%);
+
+  /* Shared interaction tokens: every skin inherits these from :root. */
+  --s-ease-out: cubic-bezier(0.2, 0, 0, 1);
+  --s-ease-spring: cubic-bezier(0.34, 1.28, 0.64, 1);
+  --s-control-hover: rgba(0, 0, 0, 0.08);
+  --s-control-active: rgba(0, 0, 0, 0.14);
+  --s-chibi-eye: #ffffff;
+  --s-dialog-scrim: rgba(0, 0, 0, 0.28);
+  /* TFT unit tier borders; each skin overrides these. */
+  --s-tier-1: #6b8f8a;
+  --s-tier-2: #14746c;
+  --s-tier-3: #2f6f9e;
+  --s-tier-4: #7b4fa8;
+  --s-surface-glass: rgba(255, 255, 255, 0.82);
+  --s-window-bg-scrim: linear-gradient(180deg, rgba(237, 251, 248, 0.78), rgba(237, 251, 248, 0.55));
+  --s-nav-hover: rgba(0, 0, 0, 0.045);
+}
+
+:root[data-skin="gwen"] {
+  --s-bg-canvas: #fdedf2;
+  --s-bg-surface: #fffafb;
+  --s-bg-surface-soft: #fff4f7;
+  --s-bg-titlebar: #a8446a;
+  --s-text-primary: #43202b;
+  --s-text-secondary: #6b3a48;
+  --s-text-muted: #8a5666;
+  --s-text-on-titlebar: #fff5f8;
+  --s-accent: #e8829f;
+  --s-accent-deep: #a8446a;
+  --s-accent-soft: #f9d6e0;
+  --s-accent-2: #f2a7b8;
+  --s-accent-2-ink: #a8446a;
+  --s-border: #f2cfd9;
+  --s-border-strong: #e7b3c2;
+  --s-focus-ring: #a8446a;
+  --s-state-success-bg: #e2f3e9;
+  --s-state-success-text: #1f6247;
+  --s-state-danger-bg: #fbe2e7;
+  --s-state-danger-text: #8e1f3b;
+  --s-progress-track: #fbe3ea;
+  --s-progress-fill: linear-gradient(90deg, #e8829f, #f9d6e0);
+  --s-bg-placeholder: #fbe3ea;
+  --s-shadow-card: 0 10px 24px rgba(168, 68, 106, 0.1);
+  --c-card-radius: 16px;
+  --c-control-radius: 10px;
+  --c-nav-item-active-bg: #f9d6e0;
+  --c-nav-item-active-text: #6b2f45;
+
+  --s-chibi-hair: #5aa9e6;
+  --s-chibi-hair-2: #8fc4f0;
+  --s-chibi-skin: #fff3ec;
+  --s-chibi-outfit: #e8829f;
+  --s-chibi-outfit-alt: #f2a7b8;
+  --s-chibi-outfit-2: #fff4f7;
+  --s-chibi-accent: #f2a7b8;
+  --s-chibi-ink: #43202b;
+  --s-chibi-shadow: drop-shadow(0 1px 1.5px rgba(90, 46, 62, 0.42));
+  --s-sidebar-bg: linear-gradient(180deg, #fff7fa 0%, #fdedf2 46%, #f9dce5 100%);
+  --s-sidebar-texture: repeating-linear-gradient(135deg, rgba(168, 68, 106, 0.07) 0 2px, transparent 2px 12px);
+  --s-sidebar-texture-size: auto;
+  --s-sidebar-silhouette: #a8446a;
+  --s-sidebar-silhouette-opacity: 0.17;
+  --s-sidebar-motif: #e8829f;
+  --s-sidebar-motif-opacity: 0.22;
+  --s-sidebar-footer: rgba(255, 250, 251, 0.9);
+  --s-sidebar-scrim: linear-gradient(180deg, rgba(255, 250, 251, 0.76), rgba(255, 250, 251, 0.48));
+  --s-sidebar-glow: rgba(232, 130, 159, 0.5);
+  --s-home-scrim: linear-gradient(90deg, rgba(255, 250, 251, 0.9) 0%, rgba(255, 250, 251, 0.78) 52%, rgba(255, 250, 251, 0.62) 100%);
+  --s-tier-1: #8a5666;
+  --s-tier-2: #2e7d5b;
+  --s-tier-3: #4a7fb5;
+  --s-tier-4: #a8446a;
+  --s-surface-glass: rgba(255, 250, 251, 0.82);
+  --s-window-bg-scrim: linear-gradient(180deg, rgba(253, 237, 242, 0.78), rgba(253, 237, 242, 0.55));
+  --s-nav-hover: rgba(0, 0, 0, 0.045);
+}
+
+:root[data-skin="star"] {
+  --s-bg-canvas: #f4f0ff;
+  --s-bg-surface: #ffffff;
+  --s-bg-surface-soft: #faf8ff;
+  --s-bg-titlebar: #2b1d4e;
+  --s-text-primary: #2b1d4e;
+  --s-text-secondary: #4a3a72;
+  --s-text-muted: #6a5c8e;
+  --s-text-on-titlebar: #f6f2ff;
+  --s-accent: #e85d9e;
+  --s-accent-deep: #b02a6a;
+  --s-accent-soft: #ffd9ea;
+  --s-accent-2: #ffd166;
+  --s-accent-2-ink: #8a6420;
+  --s-border: #e4dcf8;
+  --s-border-strong: #cfc2ec;
+  --s-focus-ring: #5b3fb0;
+  --s-state-success-bg: #e2f4ec;
+  --s-state-success-text: #17604c;
+  --s-state-danger-bg: #fbe2ec;
+  --s-state-danger-text: #8e1f4b;
+  --s-progress-track: #f0e9fb;
+  --s-progress-fill: linear-gradient(90deg, #e85d9e, #ffb3d2);
+  --s-bg-placeholder: #f0e9fb;
+  --s-shadow-card: 0 10px 24px rgba(75, 50, 130, 0.09);
+  --c-card-radius: 16px;
+  --c-control-radius: 10px;
+  --c-nav-item-active-bg: #e85d9e;
+  --c-nav-item-active-text: #120616;
+
+  --s-chibi-hair: #f08bb8;
+  --s-chibi-hair-2: #c79bf2;
+  --s-chibi-skin: #fff3ec;
+  --s-chibi-outfit: #e85d9e;
+  --s-chibi-outfit-alt: #7b5cd6;
+  --s-chibi-outfit-2: #ffd166;
+  --s-chibi-accent: #ffd166;
+  --s-chibi-ink: #2b1d4e;
+  --s-chibi-shadow: drop-shadow(0 1px 1.5px rgba(60, 34, 110, 0.42));
+  --s-sidebar-bg: linear-gradient(180deg, #faf7ff 0%, #ede4ff 46%, #dfd0fb 100%);
+  --s-sidebar-texture: radial-gradient(circle at 1.5px 1.5px, rgba(91, 63, 176, 0.18) 1.4px, transparent 0);
+  --s-sidebar-texture-size: 18px 18px;
+  --s-sidebar-silhouette: #5b3fb0;
+  --s-sidebar-silhouette-opacity: 0.17;
+  --s-sidebar-motif: #b02a6a;
+  --s-sidebar-motif-opacity: 0.24;
+  --s-sidebar-footer: rgba(255, 255, 255, 0.9);
+  --s-sidebar-scrim: linear-gradient(180deg, rgba(255, 255, 255, 0.76), rgba(255, 255, 255, 0.48));
+  --s-sidebar-glow: rgba(232, 93, 158, 0.5);
+  --s-home-scrim: linear-gradient(90deg, rgba(255, 255, 255, 0.9) 0%, rgba(255, 255, 255, 0.78) 52%, rgba(255, 255, 255, 0.62) 100%);
+  --s-tier-1: #6a5c8e;
+  --s-tier-2: #1e7a63;
+  --s-tier-3: #5b3fb0;
+  --s-tier-4: #b02a6a;
+  --s-surface-glass: rgba(250, 248, 255, 0.82);
+  --s-window-bg-scrim: linear-gradient(180deg, rgba(244, 240, 255, 0.78), rgba(244, 240, 255, 0.55));
+  --s-nav-hover: rgba(0, 0, 0, 0.045);
+}
+
+/* Grok (B line): blonde gothic twin-tails with gold trim. Charcoal titlebar,
+   warm ivory canvas, gold decoration; every text pairing stays >= 4.5:1. */
+:root[data-skin="grok"] {
+  --s-bg-canvas: #f6f2ea;
+  --s-bg-surface: #ffffff;
+  --s-bg-surface-soft: #fbf7f0;
+  --s-bg-titlebar: #2c2a26;
+  --s-text-primary: #2a2622;
+  --s-text-secondary: #5a5147;
+  --s-text-muted: #756a5a;
+  --s-text-on-titlebar: #f5e9cf;
+  --s-accent: #c9a227;
+  --s-accent-deep: #7a5e0f;
+  --s-accent-soft: #f2e6c4;
+  --s-accent-2: #8e2a3c;
+  --s-accent-2-ink: #7a1f2e;
+  --s-border: #e8dfd0;
+  --s-border-strong: #d6c9b4;
+  --s-focus-ring: #7a5e0f;
+  --s-state-success-bg: #e4f2e9;
+  --s-state-success-text: #1f5238;
+  --s-state-danger-bg: #fbe6e9;
+  --s-state-danger-text: #7a1f2e;
+  --s-progress-track: #f2e9d8;
+  --s-progress-fill: linear-gradient(90deg, #c9a227, #f2e6c4);
+  --s-bg-placeholder: #f2e9d8;
+  --s-shadow-card: 0 10px 24px rgba(122, 94, 15, 0.1);
+  --c-card-radius: 16px;
+  --c-control-radius: 10px;
+  --c-nav-item-active-bg: linear-gradient(120deg, rgba(201, 162, 39, 0.3), rgba(242, 230, 196, 0.4));
+  --c-nav-item-active-text: #211a08;
+
+  --s-chibi-hair: #e8c86a;
+  --s-chibi-hair-2: #f4d98c;
+  --s-chibi-skin: #fff1e6;
+  --s-chibi-outfit: #2c2a26;
+  --s-chibi-outfit-alt: #4a453c;
+  --s-chibi-outfit-2: #f2e6c4;
+  --s-chibi-accent: #c9a227;
+  --s-chibi-ink: #2a2622;
+  --s-chibi-shadow: drop-shadow(0 1px 1.5px rgba(44, 42, 38, 0.42));
+  --s-sidebar-bg: linear-gradient(180deg, #fbf7f0 0%, #f6f0e4 46%, #efe5d2 100%);
+  --s-sidebar-texture: repeating-linear-gradient(135deg, rgba(122, 94, 15, 0.05) 0 2px, transparent 2px 12px);
+  --s-sidebar-texture-size: auto;
+  --s-sidebar-silhouette: #7a5e0f;
+  --s-sidebar-silhouette-opacity: 0.16;
+  --s-sidebar-motif: #c9a227;
+  --s-sidebar-motif-opacity: 0.22;
+  --s-sidebar-footer: rgba(255, 255, 255, 0.88);
+  --s-sidebar-scrim: linear-gradient(180deg, rgba(255, 255, 255, 0.74), rgba(255, 255, 255, 0.46));
+  --s-sidebar-glow: rgba(201, 162, 39, 0.55);
+  --s-home-scrim: linear-gradient(90deg, rgba(255, 255, 255, 0.9) 0%, rgba(255, 255, 255, 0.78) 52%, rgba(255, 255, 255, 0.62) 100%);
+  --s-tier-1: #756a5a;
+  --s-tier-2: #1f5238;
+  --s-tier-3: #3d6f8e;
+  --s-tier-4: #7a1f2e;
+  --s-surface-glass: rgba(255, 255, 255, 0.82);
+  --s-window-bg-scrim: linear-gradient(180deg, rgba(246, 242, 234, 0.78), rgba(246, 242, 234, 0.55));
+  --s-nav-hover: rgba(0, 0, 0, 0.045);
+}
+
+/* Grok 蝙蝠娘: the first dark skin. The palette is night violet with a light
+   violet accent; every text token clears 4.5:1 on the canvas and the cards. */
+:root[data-skin="bat"] {
+  --s-bg-canvas: #14111f;
+  --s-bg-surface: #1d192b;
+  --s-bg-surface-soft: #241f37;
+  --s-bg-titlebar: #0e0c16;
+  --s-text-primary: #f2eeff;
+  --s-text-secondary: #cbc1ee;
+  --s-text-muted: #a89bd6;
+  --s-text-on-titlebar: #e7deff;
+  --s-accent: #8b5cf6;
+  --s-accent-deep: #a78bfa;
+  --s-accent-soft: #2e2548;
+  --s-accent-2: #ff7ab8;
+  --s-accent-2-ink: #ff9cc8;
+  --s-border: #322a4a;
+  --s-border-strong: #463b66;
+  --s-focus-ring: #a78bfa;
+  --s-state-success-bg: #14261f;
+  --s-state-success-text: #7ee2b0;
+  --s-state-danger-bg: #2e1622;
+  --s-state-danger-text: #ff9db4;
+  --s-progress-track: #2a2440;
+  --s-progress-fill: linear-gradient(90deg, #8b5cf6, #c4b5fd);
+  --s-bg-placeholder: #241f37;
+  --s-shadow-card: 0 10px 24px rgba(0, 0, 0, 0.35);
+  --c-card-radius: 16px;
+  --c-control-radius: 10px;
+  --c-nav-item-active-bg: linear-gradient(120deg, rgba(139, 92, 246, 0.34), rgba(196, 181, 253, 0.16));
+  --c-nav-item-active-text: #f5f0ff;
+
+  --s-chibi-hair: #d8d4e8;
+  --s-chibi-hair-2: #eeeafa;
+  --s-chibi-skin: #ffe9e0;
+  --s-chibi-outfit: #1b1726;
+  --s-chibi-outfit-alt: #2e2548;
+  --s-chibi-outfit-2: #c4b5fd;
+  --s-chibi-accent: #ff7ab8;
+  --s-chibi-ink: #0e0c16;
+  --s-chibi-shadow: drop-shadow(0 1px 1.5px rgba(0, 0, 0, 0.6));
+  --s-sidebar-bg: linear-gradient(180deg, #1b1730 0%, #161226 46%, #120f1e 100%);
+  --s-sidebar-texture: radial-gradient(circle at 1.5px 1.5px, rgba(167, 139, 250, 0.18) 1.4px, transparent 0);
+  --s-sidebar-texture-size: 16px 16px;
+  --s-sidebar-silhouette: #a78bfa;
+  --s-sidebar-silhouette-opacity: 0.16;
+  --s-sidebar-motif: #a78bfa;
+  --s-sidebar-motif-opacity: 0.18;
+  --s-sidebar-footer: rgba(29, 25, 43, 0.88);
+  --s-sidebar-scrim: linear-gradient(180deg, rgba(20, 17, 31, 0.72), rgba(20, 17, 31, 0.5));
+  --s-sidebar-glow: rgba(167, 139, 250, 0.45);
+  --s-home-scrim: linear-gradient(90deg, rgba(20, 17, 31, 0.92) 0%, rgba(20, 17, 31, 0.8) 52%, rgba(20, 17, 31, 0.66) 100%);
+  --s-tier-1: #9a93b8;
+  --s-tier-2: #8b5cf6;
+  --s-tier-3: #c084fc;
+  --s-tier-4: #f472b6;
+  --s-surface-glass: rgba(29, 25, 43, 0.74);
+  --s-window-bg-scrim: linear-gradient(180deg, rgba(20, 17, 31, 0.66), rgba(20, 17, 31, 0.46));
+  --s-nav-hover: rgba(255, 255, 255, 0.06);
+  /* Dark surfaces need a light hover/active tint and a stronger dialog scrim. */
+  --s-control-hover: rgba(255, 255, 255, 0.08);
+  --s-control-active: rgba(255, 255, 255, 0.14);
+  --s-dialog-scrim: rgba(0, 0, 0, 0.5);
+}
+
+/* The 960px minimum window leaves 704px for the content area, which is
+   narrower than the two-column minimum of the search page (756px), so the
+   search layout stacks below 1100px. `main [data-search-grid]` outranks the
+   single-class rule generated by makeStyles. */
+@media (max-width: 1100px) {
+  main [data-search-grid] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ---------------------------------------------------------------------------
+ * Sidebar deep customisation (docs/design/sidebar-deep-custom.md).
+ *
+ * Layout is owned by App.tsx (`sidebarShell` / `sidebarInner`); everything
+ * below only paints, positions and animates. Motion uses `transform` and
+ * `opacity` exclusively so the rail never reflows while a character moves.
+ * ------------------------------------------------------------------------- */
+
+.sidebarBg {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.sidebarBgWash {
+  position: absolute;
+  inset: 0;
+  background: var(--s-sidebar-bg);
+}
+
+/* Skin-level backdrop (`_backgrounds` / `sidebar.bg`): the lowest art layer. */
+.sidebarBgBase {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0.2;
+}
+
+.sidebarBgTexture {
+  position: absolute;
+  inset: 0;
+  background-image: var(--s-sidebar-texture);
+  background-size: var(--s-sidebar-texture-size, auto);
+}
+
+.sidebarBgMotif {
+  position: absolute;
+  inset: 0;
+  color: var(--s-sidebar-motif);
+  opacity: var(--s-sidebar-motif-opacity);
+}
+
+.sidebarBgMotifSvg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* The selected item's backdrop. Two layers cross-fade so switching rows never
+   reflows; only `opacity` moves. */
+.sidebarBgNav {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transition: opacity 380ms var(--s-ease-out);
+}
+
+.sidebarBgNav.isCur {
+  opacity: 1;
+}
+
+.sidebarBgNav.isPrev {
+  opacity: 0;
+}
+
+/* A character art used as a backdrop is blurred and enlarged so it reads as a
+   colour field rather than a second portrait. */
+.sidebarBgNavArt {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 30%;
+  filter: blur(26px) saturate(1.3);
+  transform: scale(1.55);
+  opacity: 0.28;
+}
+
+/* A dedicated `nav.<id>.bg` slot is a real photo; keep it sharp. */
+.sidebarBgNavArt.isPhoto {
+  filter: none;
+  transform: none;
+  opacity: 0.55;
+}
+
+.sidebarBgScrim {
+  position: absolute;
+  inset: 0;
+  background: var(--s-sidebar-scrim);
+}
+
+/* Bottom silhouette of the selected item's character. It sits below the
+   navigation rows so it never sits under a label. */
+.sidebarBgSilhouette {
+  position: absolute;
+  left: 50%;
+  bottom: 92px;
+  width: 176px;
+  height: 176px;
+  margin-left: -88px;
+  color: var(--s-sidebar-silhouette);
+  opacity: 0;
+  transition: opacity 380ms var(--s-ease-out);
+}
+
+.sidebarBgSilhouette.isCur {
+  opacity: 1;
+}
+
+.sidebarBgSilhouette.isPrev {
+  opacity: 0;
+}
+
+.sidebarBgSilhouette.isProcedural {
+  opacity: var(--s-sidebar-silhouette-opacity);
+}
+
+.sidebarBgSilhouetteArt {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  filter: brightness(0) saturate(0);
+  opacity: var(--s-sidebar-silhouette-opacity);
+}
+
+.sidebarShell[data-collapsed="true"] .sidebarBgSilhouette {
+  bottom: 80px;
+  width: 132px;
+  height: 132px;
+  margin-left: -66px;
+}
+
+.chibiSilhouette,
+.chibiSilhouette * {
+  fill: currentColor !important;
+  stroke: currentColor !important;
+  opacity: 1 !important;
+}
+
+.chibiArt {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  /* The curated artwork carries a white sticker outline. On a tinted row or a
+     blurred backdrop it reads as a halo, so a soft skin-tinted shadow turns it
+     into a deliberate sticker edge. Static filter, no animation. */
+  filter: var(--s-chibi-shadow, none);
+}
+
+/* Resting character of a navigation row. The selected row hides its own copy
+   because the follower takes over the same slot. */
+.navChibiSlot {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  width: 32px;
+  height: 32px;
+  margin-top: -16px;
+  display: grid;
+  place-items: center;
+  opacity: 0.8;
+  transition:
+    opacity 220ms var(--s-ease-out),
+    transform 220ms var(--s-ease-out),
+    right 300ms var(--s-ease-out);
+}
+
+.sidebarShell[data-collapsed="true"] .navChibiSlot {
+  right: 50%;
+  width: 30px;
+  height: 30px;
+  margin-top: -15px;
+  margin-right: -15px;
+}
+
+/* Fluent paints the label through a descendant rule on the inner
+   `.fui-Tab__content` / `.fui-Tab__icon` spans, so a colour set on the button
+   itself is never inherited. The rule therefore covers the selected row **and
+   every descendant**: it keeps working when Fluent restructures those inner
+   elements (the hidden `fui-Tab__content--reserved-space` copy included), and
+   `!important` makes it independent of Griffel's injection order. */
+.sidebarShell [role="tab"][aria-selected="true"],
+.sidebarShell [role="tab"][aria-selected="true"] * {
+  color: var(--c-nav-item-active-text, var(--s-text-primary)) !important;
+}
+
+.sidebarShell [role="tab"] {
+  padding-right: 44px;
+}
+
+.sidebarShell[data-collapsed="true"] [role="tab"] {
+  padding-right: 10px;
+}
+
+.sidebarShell [role="tab"]:hover .navChibiSlot {
+  opacity: 1;
+  transform: scale(1.14);
+}
+
+.sidebarShell [role="tab"][aria-selected="true"] .navChibiSlot {
+  opacity: 0;
+  transform: scale(0.78);
+  /* The follower grows with the row; the slot moves left so the larger
+     character still sits inside the box instead of hanging over its edge. */
+  right: 22px;
+  transition:
+    opacity 220ms var(--s-ease-out),
+    transform 220ms var(--s-ease-out),
+    right 380ms var(--s-ease-spring);
+}
+
+.sidebarShell[data-collapsed="true"] [role="tab"][aria-selected="true"] .navChibiSlot {
+  right: 50%;
+}
+
+/* The collapsed rail is only 64px wide: the selected row keeps its small
+   padding and a smaller bleed so the box stays inside the rail. */
+.sidebarShell[data-collapsed="true"] [role="tab"][aria-selected="true"] {
+  margin-inline: -8px;
+  padding-right: 10px;
+}
+
+/* Application canvas: skin colour with a neutral first-paint fallback. */
+.appRoot {
+  background-color: var(--s-bg-canvas, #f7f7f7);
+}
+
+.appRootDark {
+  background-color: #1e1e1ecc;
+}
+
+/* A whisper of light behind the floating title bar: it keeps the text readable
+   over any artwork without turning the bar into a band of its own, because it
+   fades out towards the bottom instead of ending on an edge. */
+.titlebarScrim::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.3) 0%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  pointer-events: none;
+}
+
+/* The dark skin sits on a night canvas, so the whisper behind the floating
+   title bar has to be dark as well; a white haze would read as a band. */
+:root[data-skin="bat"] .titlebarScrim::before {
+  background: linear-gradient(
+    180deg,
+    rgba(20, 17, 31, 0.5) 0%,
+    rgba(20, 17, 31, 0) 100%
+  );
+}
+
+/* The rail scrolls inside the shell; a stable gutter keeps the selected row
+   growing from moving the scrollbar in and out. */
+.sidebarInner {
+  scrollbar-gutter: stable;
+}
+
+/* --- The selected row grows for real --------------------------------------
+ *
+ * The selected row itself becomes taller and pushes its neighbours; nothing is
+ * drawn over them. The box is painted by a `::before` so the background can
+ * fade in (a gradient cannot be transitioned directly), and the row keeps its
+ * own width so the rail never gains a horizontal scrollbar.
+ *
+ * Expand: 380ms with a slight overshoot. Collapse: 300ms, no overshoot. The
+ * transitions live on the destination state, so a row that becomes selected
+ * uses the first curve and a row that loses the selection uses the second.
+ * Neighbours are pushed by the same layout change, so they share the timing.
+ * -------------------------------------------------------------------------- */
+
+.sidebarShell {
+  --s-nav-active-height: 80px;
+  --s-nav-active-expand: 10px;
+}
+
+.sidebarShell [role="tab"] {
+  width: auto;
+  min-height: 40px;
+  margin-inline: 0;
+  border-radius: 10px;
+  transition:
+    min-height 300ms var(--s-ease-out),
+    margin-inline 300ms var(--s-ease-out),
+    padding-right 300ms var(--s-ease-out),
+    border-radius 300ms var(--s-ease-out);
+}
+
+/* 199 × 80 = 15 920 px² against 179 × 40 = 7 160 px²: 2.2× the resting row.
+   The width is capped by the rail (its padding box), so the content scale is
+   about 1.35× rather than the suggested 1.5×: icon + label + character at 1.5×
+   would need ~212px of the 199px box. */
+.sidebarShell [role="tab"][aria-selected="true"] {
+  min-height: var(--s-nav-active-height);
+  margin-inline: calc(var(--s-nav-active-expand) * -1);
+  /* 68 = follower 64 + the 4px minimum inset; with the 8px left padding the
+     four-character labels (18px) end 2px before the follower box. */
+  padding-right: 68px;
+  padding-left: 8px;
+  border-radius: 12px;
+  transition:
+    min-height 380ms var(--s-ease-spring),
+    margin-inline 380ms var(--s-ease-spring),
+    padding-right 380ms var(--s-ease-spring),
+    border-radius 380ms var(--s-ease-spring);
+}
+
+/* The vertical accent bar Fluent draws on the selected row: keep it clear of
+   the rounded corners and give it the same radius as the box. */
+.sidebarShell [role="tab"][aria-selected="true"]::after {
+  top: 16px;
+  bottom: 16px;
+  left: 3px;
+  width: 3px;
+  border-radius: 999px;
+}
+
+.sidebarShell [role="tab"]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  /* Explicit size: something else in the cascade gives this pseudo a 3px
+     width, which turned the box into a thin bar at the left edge. */
+  width: 100%;
+  height: 100%;
+  z-index: -1;
+  border-radius: inherit;
+  background: var(--c-nav-item-active-bg, var(--s-accent-soft));
+  /* One soft shadow only: the second wide glow made the 80px row read as a pill. */
+  box-shadow: 0 6px 16px -10px var(--s-sidebar-glow, rgba(0, 0, 0, 0.2));
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 200ms var(--s-ease-out);
+}
+
+.sidebarShell [role="tab"][aria-selected="true"]::before {
+  opacity: 1;
+}
+
+
+/* Hover is only a faint tint: 10px radius, no shadow (the selected row keeps the
+   single soft shadow). Fluent's own hover background is overridden so the rail
+   reads as one system. */
+.sidebarShell [role="tab"]:not([aria-selected="true"]):hover {
+  border-radius: 10px;
+  background: var(--s-nav-hover) !important;
+  box-shadow: none !important;
+}
+
+.sidebarShell [role="tab"][aria-selected="true"]:hover {
+  box-shadow: none !important;
+}
+
+/* Content scales with the row: 14px label (→18px, 1.286×) and 20px icon (→27px, 1.35×). */
+.sidebarShell [role="tab"] .fui-Tab__content,
+.sidebarShell [role="tab"] .fui-Tab__icon {
+  transition:
+    font-size 300ms var(--s-ease-out),
+    color 200ms var(--s-ease-out);
+}
+
+/* F-C: a label never wraps. Four-character rows (搜索信息, 游戏功能, …) keep a
+   single line inside the 184×80 selected box; anything longer ellipsizes
+   instead of pushing the row past 80px and breaking the follower geometry. */
+.sidebarShell [role="tab"] .fui-Tab__content {
+  min-width: 0;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sidebarShell [role="tab"][aria-selected="true"] .fui-Tab__content {
+  font-size: 18px;
+  transition:
+    font-size 380ms var(--s-ease-spring),
+    color 200ms var(--s-ease-out);
+}
+
+.sidebarShell [role="tab"][aria-selected="true"] .fui-Tab__icon {
+  font-size: 27px;
+  transition:
+    font-size 380ms var(--s-ease-spring),
+    color 200ms var(--s-ease-out);
+}
+
+/* --- The follower -------------------------------------------------------
+ *
+ * Its position is driven frame by frame by `SidebarFollower` so it follows the
+ * selected row while that row is still growing; only the size is animated
+ * here, with the same curve as the row.
+ */
+
+.sidebarFollower {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.followerGlow {
+  position: absolute;
+  inset: -6px;
+  border-radius: 50%;
+  background: radial-gradient(circle, var(--s-sidebar-glow) 0%, transparent 68%);
+  opacity: 0.34;
+}
+
+/* The collapsed rail is only 64px wide; a smaller glow keeps the decorative
+   layer inside the padding box. */
+.sidebarShell[data-collapsed="true"] .followerGlow {
+  inset: -4px;
+}
+
+/* Two identical keyframe names: switching between them restarts the animation
+   without remounting the element, which would kill the travel transition. */
+.followerGlowA {
+  animation: followerGlowA 380ms var(--s-ease-out);
+}
+
+.followerGlowB {
+  animation: followerGlowB 380ms var(--s-ease-out);
+}
+
+@keyframes followerGlowA {
+  0% {
+    opacity: 0;
+    transform: scale(0.55);
+  }
+  38% {
+    opacity: 0.95;
+    transform: scale(1.08);
+  }
+  100% {
+    opacity: 0.34;
+    transform: scale(1);
+  }
+}
+
+@keyframes followerGlowB {
+  0% {
+    opacity: 0;
+    transform: scale(0.55);
+  }
+  38% {
+    opacity: 0.95;
+    transform: scale(1.08);
+  }
+  100% {
+    opacity: 0.34;
+    transform: scale(1);
+  }
+}
+
+/* Low-frequency idle float of the selected character. */
+.followerBreath {
+  position: absolute;
+  inset: 0;
+  animation: followerBreath 4.4s var(--s-ease-out) infinite;
+}
+
+@keyframes followerBreath {
+  0%,
+  100% {
+    transform: translateY(0) scale(1);
+  }
+  50% {
+    transform: translateY(-2.5px) scale(1.035);
+  }
+}
+
+.followerPop {
+  position: absolute;
+  inset: 0;
+}
+
+.followerPopA {
+  animation: followerPopA 380ms var(--s-ease-spring);
+}
+
+.followerPopB {
+  animation: followerPopB 380ms var(--s-ease-spring);
+}
+
+@keyframes followerPopA {
+  0% {
+    opacity: 0.2;
+    transform: scale(0.7) rotate(-10deg);
+  }
+  42% {
+    opacity: 1;
+    transform: scale(1.12) rotate(5deg);
+  }
+  72% {
+    transform: scale(0.94) rotate(-2deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+@keyframes followerPopB {
+  0% {
+    opacity: 0.2;
+    transform: scale(0.7) rotate(-10deg);
+  }
+  42% {
+    opacity: 1;
+    transform: scale(1.12) rotate(5deg);
+  }
+  72% {
+    transform: scale(0.94) rotate(-2deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+/* Two stacked artwork layers; the inactive one fades out while the active one
+   fades in, so the travelling character cross-fades to the new row's art. */
+.followerArt {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  transition: opacity 260ms var(--s-ease-out);
+}
+
+.followerArt.isPrev {
+  opacity: 0;
+}
+
+.followerArt.isCur {
+  opacity: 1;
+}
+
+/* --- Home page connection card -------------------------------------------
+ *
+ * The card carries a blurred copy of the very same illustration it shows, the
+ * same way the sidebar does it: `blur` + `scale` + low opacity, then a
+ * readability scrim. Both layers are absolutely positioned, so the ambience
+ * never takes a single pixel of layout.
+ * -------------------------------------------------------------------------- */
+
+.homeConnectCard {
+  position: relative;
+  overflow: hidden;
+}
+
+.homeConnectRow {
+  position: relative;
+  z-index: 1;
+}
+
+.homeAmbient {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.homeAmbientArt {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 30%;
+  filter: blur(26px) saturate(1.3);
+  transform: scale(1.55);
+  opacity: 0.28;
+}
+
+.homeAmbientScrim {
+  position: absolute;
+  inset: 0;
+  background: var(--s-home-scrim);
+}
+
+/* The illustration box: 132×132 at rest. It shares the first row with the text
+   and shrinks with it instead of wrapping onto a line of its own — a wrapped
+   132px slot used to add a whole line to the card. `flex-basis: 0` keeps its
+   hypothetical size at the 48px floor, so it only wraps when even that cannot
+   fit next to the text. */
+.homeHeroSlot {
+  flex: 1 1 0;
+  max-width: 132px;
+  min-width: 48px;
+  aspect-ratio: 1 / 1;
+  display: grid;
+  place-items: center;
+  border-radius: 16px;
+  overflow: hidden;
+  background: var(--s-bg-placeholder);
+}
+
+/* --- Motion gate ----------------------------------------------------------
+ *
+ * `motion.ts` publishes `data-motion` on the root element: `reduce` when the
+ * system asks for reduced motion and the user kept 「跟随系统」, `full`
+ * otherwise. The media query below stays as the pre-hydration fallback and
+ * only applies while the attribute is missing, so 「始终开启」 can override the
+ * system preference without ever modifying it.
+ * -------------------------------------------------------------------------- */
+
+:root[data-motion="reduce"] .sidebarFollower,
+:root[data-motion="reduce"] .followerBreath,
+:root[data-motion="reduce"] .followerPop,
+:root[data-motion="reduce"] .followerGlow,
+:root[data-motion="reduce"] .followerArt,
+:root[data-motion="reduce"] .navChibiSlot,
+:root[data-motion="reduce"] .sidebarBgNav,
+:root[data-motion="reduce"] .sidebarBgSilhouette {
+  animation: none !important;
+  transition: none !important;
+}
+
+:root[data-motion="reduce"] * {
+  transition-duration: 0ms !important;
+  animation-duration: 0ms !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion]) .sidebarFollower,
+  :root:not([data-motion]) .followerBreath,
+  :root:not([data-motion]) .followerPop,
+  :root:not([data-motion]) .followerGlow,
+  :root:not([data-motion]) .followerArt,
+  :root:not([data-motion]) .navChibiSlot,
+  :root:not([data-motion]) .sidebarBgNav,
+  :root:not([data-motion]) .sidebarBgSilhouette {
+    animation: none !important;
+    transition: none !important;
+  }
+
+  :root:not([data-motion]) * {
+    transition-duration: 0ms !important;
+    animation-duration: 0ms !important;
+  }
+}
+
+/* F-E: Fluent derives the dialog scrim from `--colorBackgroundOverlay`, which
+   the custom light themes render as transparent. Pin one fixed 28% black so the
+   layer above the page is unmistakable in every skin. */
+.fui-DialogSurface__backdrop {
+  background-color: var(--s-dialog-scrim, rgba(0, 0, 0, 0.28)) !important;
+}
+
+/* ---------------------------------------------------------------------------
+ * D v1: whole-window background per skin. Layer order: background art (55%) ->
+ * canvas-coloured scrim -> content. Hidden below 960px so the 368px view never
+ * pays for it.
+ * ------------------------------------------------------------------------- */
+.windowBg {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.windowBg img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 30%;
+  opacity: 0.55;
+  filter: blur(18px) saturate(1.1);
+  transform: scale(1.06);
+}
+
+.windowBgScrim {
+  position: absolute;
+  inset: 0;
+  background: var(--s-window-bg-scrim);
+}
+
+/* The shell sits above the background layer. */
+.appBody {
+  position: relative;
+  z-index: 1;
+}
+
+@media (max-width: 959px) {
+  .windowBg {
+    display: none;
+  }
+}
+
+/* B: settings grid — auto-fill at 320px; one column below 960. */
+main [data-settings-grid] {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: 16px;
+}
+
+@media (max-width: 959px) {
+  main [data-settings-grid] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Narrow views: the settings grid and its controls must never force a
+   horizontal scrollbar inside the content area. */
+main,
+.appContent {
+  overflow-x: hidden;
+}
+
+main [data-settings-grid] {
+  min-width: 0;
+}
+
+main [data-settings-grid] .fui-Field,
+main [data-settings-grid] .fui-Input,
+main [data-settings-grid] .fui-Textarea,
+main [data-settings-grid] .fui-Dropdown {
+  min-width: 0;
+  max-width: 100%;
 }

@@ -41,7 +41,8 @@ const useStyles = makeStyles({
   card: {
     padding: "14px 16px",
     borderRadius: "10px",
-    background: tokens.colorNeutralBackground2,
+    background: "var(--s-surface-glass)",
+    backdropFilter: "blur(10px)",
     border: `1px solid ${tokens.colorNeutralStroke2}`,
     display: "flex",
     flexDirection: "column",

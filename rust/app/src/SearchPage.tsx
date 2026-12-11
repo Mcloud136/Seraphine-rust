@@ -158,7 +158,8 @@ const useStyles = makeStyles({
   card: {
     padding: "12px 14px",
     borderRadius: "10px",
-    background: tokens.colorNeutralBackground2,
+    background: "var(--s-surface-glass)",
+    backdropFilter: "blur(10px)",
     border: `1px solid ${tokens.colorNeutralStroke2}`,
     display: "grid",
     gap: "2px",
@@ -181,7 +182,7 @@ const useStyles = makeStyles({
     gap: "10px",
     alignItems: "center",
     padding: "8px 10px",
-    borderRadius: "8px",
+    borderRadius: "10px",
     background: tokens.colorNeutralBackground2,
     borderLeftWidth: "3px",
     borderLeftStyle: "solid",
@@ -621,7 +622,7 @@ export default function SearchPage({
             </div>
           </div>
 
-          <div className={styles.grid}>
+          <div className={styles.grid} data-search-grid>
             <div className={styles.column}>
               <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
                 <Subtitle1 style={{ flex: 1 }}>

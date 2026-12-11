@@ -2,7 +2,15 @@ export interface AssetCacheOptions {
   fetchAsset: (path: string) => Promise<string>;
   retryDelays?: number[];
   failureTtlMs?: number;
+  /** Entry count ceiling. */
   maxCache?: number;
+  /**
+   * Payload ceiling, measured in data-URL characters (a base64 data URL is
+   * ASCII, so one character is one byte of payload). Without it a long session
+   * only ever grows: every skin switch adds a few megabytes that are never
+   * released.
+   */
+  maxBytes?: number;
   maxFailures?: number;
 }
 
@@ -10,9 +18,14 @@ export interface AssetCache {
   load(path: string): Promise<string>;
   getCached(path: string): string | undefined;
   reset(): void;
+  /** Payload currently held, in data-URL characters. */
+  byteSize(): number;
+  /** Number of cached entries. */
+  size(): number;
 }
 
 const DEFAULT_RETRY_DELAYS = [0, 1200, 3000];
+const DEFAULT_MAX_BYTES = 32 * 1024 * 1024;
 
 /// Icon loader shared by every AssetImage instance.
 ///
@@ -26,24 +39,40 @@ export function createAssetCache({
   retryDelays = DEFAULT_RETRY_DELAYS,
   failureTtlMs = 15_000,
   maxCache = 600,
+  maxBytes = DEFAULT_MAX_BYTES,
   maxFailures = 256,
 }: AssetCacheOptions): AssetCache {
+  // Insertion order is the recency order: a hit is re-inserted at the end, so
+  // the first key is always the least recently used one.
   const cache = new Map<string, string>();
   const failures = new Map<string, number>();
   const inflight = new Map<string, { generation: number; promise: Promise<string> }>();
   let generation = 0;
+  let bytes = 0;
 
   function remember(path: string, url: string) {
-    if (cache.size > maxCache) {
-      const oldest = cache.keys().next().value;
-      if (oldest) cache.delete(oldest);
-    }
+    const existing = cache.get(path);
+    if (existing !== undefined) bytes -= existing.length;
+    cache.delete(path);
     cache.set(path, url);
+    bytes += url.length;
+    // Evict least recently used entries until both budgets hold.
+    while (cache.size > maxCache || bytes > maxBytes) {
+      const oldest = cache.keys().next().value;
+      if (oldest === undefined) break;
+      const value = cache.get(oldest);
+      cache.delete(oldest);
+      if (value !== undefined) bytes -= value.length;
+    }
   }
 
   function load(path: string): Promise<string> {
     const cached = cache.get(path);
-    if (cached) return Promise.resolve(cached);
+    if (cached !== undefined) {
+      cache.delete(path);
+      cache.set(path, cached);
+      return Promise.resolve(cached);
+    }
 
     const failedAt = failures.get(path);
     if (failedAt !== undefined) {
@@ -96,5 +125,11 @@ export function createAssetCache({
     inflight.clear();
   }
 
-  return { load, reset, getCached: (path: string) => cache.get(path) };
+  return {
+    load,
+    reset,
+    getCached: (path: string) => cache.get(path),
+    byteSize: () => bytes,
+    size: () => cache.size,
+  };
 }

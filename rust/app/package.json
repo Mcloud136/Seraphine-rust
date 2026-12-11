@@ -1,13 +1,13 @@
 {
   "name": "seraphine-app",
   "private": true,
-  "version": "2.0.7",
+  "version": "2.1.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "test": "vitest run",
+    "test": "node scripts/check-theme-colors.mjs && node scripts/check-sidebar-contrast.mjs && vitest run",
     "tauri": "tauri"
   },
   "dependencies": {

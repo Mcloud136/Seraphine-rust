@@ -1,8 +1,24 @@
 import { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { FluentProvider, Spinner } from "@fluentui/react-components";
 import OpggPage from "./OpggPage";
-import { applyZoom, buildTheme } from "./theme";
+import {
+  applySkin,
+  applyZoom,
+  buildTheme,
+  cachedSkin,
+  clearFirstPaintBackground,
+  resolveSkin,
+} from "./theme";
+import {
+  applyMotion,
+  cacheAnimationMode,
+  motionForConfig,
+  readSystemReduced,
+  resolveAnimationMode,
+  subscribeSystemReduced,
+} from "./motion";
 import type { AppConfig } from "./config";
 
 export default function OpggWindow() {
@@ -32,8 +48,47 @@ export default function OpggWindow() {
   }, []);
 
   useEffect(() => {
+    applySkin(config ? resolveSkin(config) : cachedSkin());
+  }, [config]);
+
+  // Same animation switch as the main window: it follows the stored mode and
+  // the system preference, and the subscription is dropped on unmount.
+  const [systemReduced, setSystemReduced] = useState(readSystemReduced);
+  useEffect(() => subscribeSystemReduced(setSystemReduced), []);
+  const motion = motionForConfig(config, systemReduced);
+  useEffect(() => {
+    applyMotion(motion);
+  }, [motion]);
+  useEffect(() => {
+    if (!config) return;
+    cacheAnimationMode(
+      resolveAnimationMode(config.personalization.animationMode),
+    );
+  }, [config]);
+
+  useEffect(() => {
+    clearFirstPaintBackground();
+  }, []);
+
+  useEffect(() => {
     void applyZoom(config?.personalization.dpiScale);
   }, [config?.personalization.dpiScale]);
+
+  // The main window changes the skin; this window follows without a restart.
+  useEffect(() => {
+    let disposed = false;
+    const unlisten = listen("config://changed", () => {
+      void invoke<AppConfig>("config_get")
+        .then((value) => {
+          if (!disposed) setConfig(value);
+        })
+        .catch(() => undefined);
+    }).catch(() => () => {});
+    return () => {
+      disposed = true;
+      void unlisten.then((stop) => stop());
+    };
+  }, []);
 
   return (
     <FluentProvider theme={theme} style={{ height: "100%" }}>

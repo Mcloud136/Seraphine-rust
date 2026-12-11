@@ -1,0 +1,44 @@
+{
+  "$comment": "Theme artwork sources. Images are downloaded into the local cache (never into the repository) by fetch-theme-assets.mjs.",
+  "cacheDirArg": "--dir",
+  "defaultCacheDir": "%LOCALAPPDATA%/Seraphine/app/theme-assets",
+  "maxBytes": 10485760,
+  "assets": [
+    {
+      "id": "gwen-hero",
+      "file": "gwen-hero.jpg",
+      "kind": "hero",
+      "skin": "gwen",
+      "url": "https://ddragon.leagueoflegends.com/cdn/img/champion/splash/Gwen_11.jpg",
+      "source": "Riot Data Dragon (unversioned image path)",
+      "author": "Riot Games",
+      "rating": "official",
+      "license": "Riot Games 素材；仅个人使用、非商业、不宣传（用户已确认）",
+      "note": "带版本号的图片路径当前 403，必须使用无版本号路径"
+    },
+    {
+      "id": "star-hero",
+      "file": "star-hero.jpg",
+      "kind": "hero",
+      "skin": "star",
+      "url": "https://ddragon.leagueoflegends.com/cdn/img/champion/splash/Ahri_14.jpg",
+      "source": "Riot Data Dragon (unversioned image path)",
+      "author": "Riot Games",
+      "rating": "official",
+      "license": "Riot Games 素材；仅个人使用、非商业、不宣传",
+      "note": "星之守护者原画；皮肤编号已由 Team Leader 核对"
+    },
+    {
+      "id": "miku-hero",
+      "file": "miku-hero.png",
+      "kind": "hero",
+      "skin": "miku",
+      "url": "safebooru:hatsune_miku+transparent_background",
+      "source": "Safebooru DAPI (rating=s only)",
+      "author": "见 manifest（脚本记录 file_url 对应作者）",
+      "rating": "s",
+      "license": "同人作品版权归原作者；仅个人使用、非商业、不宣传；不得描摹官方角色原画",
+      "note": "脚本只选择 rating=s 且带 transparent_background 的 PNG；体积 >8MB 时记录并提示，不做图像处理"
+    }
+  ]
+}

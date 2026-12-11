@@ -248,6 +248,11 @@ impl Default for FunctionConfig {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PersonalizationConfig {
+    /// `system` (default) honours `prefers-reduced-motion`; `always` keeps the
+    /// in-app animations running. Old configs without the field fall back to
+    /// `system`, so the stored value is never rewritten.
+    #[serde(default = "default_animation_mode")]
+    pub animation_mode: String,
     #[serde(default = "default_dark_deaths")]
     pub dark_deaths_number_color: String,
     #[serde(default = "default_dpi_scale")]
@@ -271,6 +276,7 @@ pub struct PersonalizationConfig {
 impl Default for PersonalizationConfig {
     fn default() -> Self {
         Self {
+            animation_mode: default_animation_mode(),
             dark_deaths_number_color: default_dark_deaths(),
             dpi_scale: default_dpi_scale(),
             language: default_language(),
@@ -293,6 +299,13 @@ pub struct ThemeConfig {
     pub theme_color: String,
     #[serde(default = "default_theme_mode")]
     pub theme_mode: String,
+    /// Active character theme skin (`miku` / `gwen` / `star`). Old configs fall
+    /// back to the default skin, so the field stays backward compatible.
+    #[serde(default = "default_theme_skin")]
+    pub skin: String,
+    /// Whether themed artwork (hero illustration / rank emblem art) is shown.
+    #[serde(default = "default_true")]
+    pub show_art: bool,
 }
 
 impl Default for ThemeConfig {
@@ -301,6 +314,8 @@ impl Default for ThemeConfig {
             font_families: default_fonts(),
             theme_color: default_theme_color(),
             theme_mode: default_theme_mode(),
+            skin: default_theme_skin(),
+            show_art: true,
         }
     }
 }
@@ -350,6 +365,9 @@ fn default_dark_deaths() -> String {
 fn default_light_deaths() -> String {
     "#ffb60000".into()
 }
+fn default_animation_mode() -> String {
+    "system".into()
+}
 fn default_dpi_scale() -> String {
     "Auto".into()
 }
@@ -381,6 +399,9 @@ fn default_theme_color() -> String {
 fn default_theme_mode() -> String {
     "Light".into()
 }
+fn default_theme_skin() -> String {
+    "miku".into()
+}
 fn empty_queue_filter() -> Map<String, Value> {
     let mut map = Map::new();
     for key in ["420", "430", "440", "450", "480", "2400", "4310", "2450"] {
@@ -392,6 +413,30 @@ fn empty_queue_filter() -> Map<String, Value> {
 pub struct ConfigStore {
     path: PathBuf,
     inner: RwLock<AppConfig>,
+}
+
+/// Product defaults that the UI no longer exposes. They are applied to every
+/// read path (`snapshot`, `peek`, command return values) but never written back
+/// to disk: an old configuration keeps its stored values and remains loadable.
+///
+/// Network proxies stay disabled at runtime; users configure a system-wide
+/// proxy themselves. ARAM data uses the official feed. The former
+/// "对局信息设置" extras are pinned to the shipped behaviour.
+pub fn apply_runtime_locks(config: &mut AppConfig) {
+    config.general.enable_github_proxy = false;
+    config.general.github_proxy_addr.clear();
+    config.general.enable_opgg_proxy = false;
+    config.general.opgg_proxy_addr.clear();
+    config.functions.aram_data_auto_update = true;
+    config.functions.aram_data_feed_url = DEFAULT_ARAM_FEED_URL.to_string();
+    config.functions.game_info_filter = false;
+    config.functions.enable_reserve_gameinfo = true;
+    config.functions.career_games_number = 20;
+    config.functions.queue_filter.clear();
+    config.functions.show_tier_in_game_info = true;
+    config.functions.opgg_region = "all".to_string();
+    config.functions.opgg_tier = "all".to_string();
+    config.functions.opgg_position = "all".to_string();
 }
 
 impl ConfigStore {
@@ -448,20 +493,61 @@ impl ConfigStore {
         Ok(store)
     }
 
+    /// Loads the configuration, falling back to the defaults when the data
+    /// directory cannot be prepared.
+    ///
+    /// A read-only, missing or otherwise unusable state directory must not stop
+    /// the application from starting: the window can still open, and the reason
+    /// is left in the log.
+    pub fn load_or_default(paths: &AppPaths) -> Self {
+        match Self::load(paths) {
+            Ok(store) => store,
+            Err(error) => {
+                log::warn!("configuration unavailable ({error}); continuing with defaults");
+                Self {
+                    path: paths.config_file(),
+                    inner: RwLock::new(normalize(AppConfig::default())),
+                }
+            }
+        }
+    }
+
+    /// Replaces the four settings groups with the shipped defaults and writes
+    /// the file. Used by the settings page's 「恢复默认」.
+    pub async fn reset_defaults(&self) -> Result<AppConfig, CoreError> {
+        let mut guard = self.inner.write().await;
+        let mut config = guard.clone();
+        config.general = GeneralConfig::default();
+        config.functions = FunctionConfig::default();
+        config.personalization = PersonalizationConfig::default();
+        config.theme = ThemeConfig::default();
+        let config = normalize(config);
+        *guard = config.clone();
+        self.write(&config)?;
+        Ok(config)
+    }
+
     pub async fn snapshot(&self) -> AppConfig {
-        self.inner.read().await.clone()
+        let mut config = self.inner.read().await.clone();
+        apply_runtime_locks(&mut config);
+        config
     }
 
     /// Non-blocking snapshot for synchronous startup code.
     pub fn peek(&self) -> Option<AppConfig> {
-        self.inner.try_read().ok().map(|guard| guard.clone())
+        self.inner.try_read().ok().map(|guard| {
+            let mut config = guard.clone();
+            apply_runtime_locks(&mut config);
+            config
+        })
     }
 
     pub async fn replace(&self, config: AppConfig) -> Result<AppConfig, CoreError> {
         let mut guard = self.inner.write().await;
         *guard = config;
-        let snapshot = guard.clone();
-        self.write(&snapshot)?;
+        self.write(&guard.clone())?;
+        let mut snapshot = guard.clone();
+        apply_runtime_locks(&mut snapshot);
         Ok(snapshot)
     }
 
@@ -469,10 +555,11 @@ impl ConfigStore {
         let mut guard = self.inner.write().await;
         let mut current = serde_json::to_value(&*guard).map_err(CoreError::json)?;
         merge(&mut current, patch);
-        let updated: AppConfig = serde_json::from_value(current)
+        let mut updated: AppConfig = serde_json::from_value(current)
             .map_err(|error| CoreError::Config(error.to_string()))?;
         *guard = updated.clone();
         self.write(&updated)?;
+        apply_runtime_locks(&mut updated);
         Ok(updated)
     }
 
@@ -484,10 +571,11 @@ impl ConfigStore {
             .map_err(|error| CoreError::Config(error.to_string()))?;
         let mut current = serde_json::to_value(&*guard).map_err(CoreError::json)?;
         merge(&mut current, patch);
-        let updated: AppConfig = serde_json::from_value(current)
+        let mut updated: AppConfig = serde_json::from_value(current)
             .map_err(|error| CoreError::Config(error.to_string()))?;
         *guard = updated.clone();
         self.write(&updated)?;
+        apply_runtime_locks(&mut updated);
         Ok(updated)
     }
 
@@ -942,6 +1030,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn animation_mode_defaults_to_system_and_survives_old_configs() {
+        assert_eq!(PersonalizationConfig::default().animation_mode, "system");
+
+        // An old config without the field still deserialises.
+        let legacy: PersonalizationConfig = serde_json::from_value(serde_json::json!({
+            "dpiScale": "Auto",
+            "language": "zh_CN"
+        }))
+        .expect("legacy personalization");
+        assert_eq!(legacy.animation_mode, "system");
+
+        // An explicit value is kept as-is.
+        let explicit: PersonalizationConfig = serde_json::from_value(serde_json::json!({
+            "animationMode": "always"
+        }))
+        .expect("explicit personalization");
+        assert_eq!(explicit.animation_mode, "always");
+    }
+
+    #[test]
     fn migrates_legacy_groups_and_odd_keys() {
         let legacy = serde_json::json!({
             "General": {
@@ -981,6 +1089,63 @@ mod tests {
         assert_eq!(config.theme.font_families, vec!["Microsoft YaHei"]);
         assert_eq!(config.other.search_history, "player#1234");
         assert!(config.migrated_from.is_some());
+    }
+
+    #[test]
+    fn load_or_default_never_fails_on_an_unusable_directory() {
+        // A path that cannot be created: a file where a directory is expected.
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("seraphine-config-blocked-{stamp}"));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("blocked"), b"file").unwrap();
+        let paths = AppPaths {
+            legacy_data: root.join("legacy"),
+            local: root.join("local"),
+            // `state` points at a file, so `ensure()` cannot create it.
+            state: root.join("blocked"),
+            cache: root.join("cache"),
+            catalog: root.join("catalog"),
+        };
+        let store = ConfigStore::load_or_default(&paths);
+        let snapshot = store.peek().expect("snapshot");
+        assert_eq!(snapshot.schema_version, SCHEMA_VERSION);
+        assert_eq!(snapshot.personalization.animation_mode, "system");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn reset_defaults_restores_the_shipped_groups() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("seraphine-config-reset-{stamp}"));
+        let paths = AppPaths {
+            legacy_data: root.join("legacy"),
+            local: root.join("local"),
+            state: root.join("state"),
+            cache: root.join("cache"),
+            catalog: root.join("catalog"),
+        };
+        let store = ConfigStore::load(&paths).expect("load");
+        let mut custom = store.peek().expect("snapshot");
+        custom.general.enable_silent = true;
+        custom.theme.skin = "star".into();
+        custom.personalization.animation_mode = "always".into();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("runtime");
+        runtime.block_on(async {
+            store.replace(custom).await.expect("replace");
+            let reset = store.reset_defaults().await.expect("reset");
+            assert!(!reset.general.enable_silent);
+            assert_eq!(reset.theme.skin, "miku");
+            assert_eq!(reset.personalization.animation_mode, "system");
+        });
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

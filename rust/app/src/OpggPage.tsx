@@ -231,8 +231,8 @@ function OpggIcon({ spec, size = 26 }: { spec?: string; size?: number }) {
         style={{
           width: size,
           height: size,
-          borderRadius: 4,
-          background: "rgba(128,128,128,0.18)",
+          borderRadius: 6,
+          background: "var(--s-bg-placeholder)",
           flexShrink: 0,
         }}
       />
@@ -246,7 +246,7 @@ function OpggIcon({ spec, size = 26 }: { spec?: string; size?: number }) {
       <img
         src={spec}
         alt=""
-        style={{ width: size, height: size, borderRadius: 4, flexShrink: 0 }}
+        style={{ width: size, height: size, borderRadius: 6, flexShrink: 0 }}
       />
     );
   }
@@ -255,8 +255,8 @@ function OpggIcon({ spec, size = 26 }: { spec?: string; size?: number }) {
       style={{
         width: size,
         height: size,
-        borderRadius: 4,
-        background: "rgba(128,128,128,0.18)",
+        borderRadius: 6,
+        background: "var(--s-bg-placeholder)",
         flexShrink: 0,
       }}
     />

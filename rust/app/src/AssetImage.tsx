@@ -19,6 +19,7 @@ export function AssetImage({
   height,
   radius = 6,
   title,
+  fallbackLabel,
 }: {
   path?: string;
   size?: number;
@@ -26,6 +27,8 @@ export function AssetImage({
   height?: number | string;
   radius?: number;
   title?: string;
+  /** Rendered as a single initial when the image is missing (picker grid). */
+  fallbackLabel?: string;
 }) {
   const [url, setUrl] = useState<string | undefined>(() =>
     path ? assetCache.getCached(path) : undefined,
@@ -65,6 +68,25 @@ export function AssetImage({
       style={{ ...style, objectFit: "cover" }}
     />
   ) : (
-    <div style={{ ...style, background: "rgba(128,128,128,0.18)" }} />
+    <div
+      style={{
+        ...style,
+        background: "var(--s-bg-placeholder)",
+        display: "grid",
+        placeItems: "center",
+        color: "var(--s-text-secondary)",
+        // Documented role `tileLabel`: body 14 for the 32px+ picker tiles,
+        // caption 12 for anything smaller.
+        fontSize: size >= 32 ? 14 : 12,
+        fontWeight: 600,
+        lineHeight: 1,
+        overflow: "hidden",
+        userSelect: "none",
+      }}
+      title={title}
+      aria-hidden={fallbackLabel ? undefined : true}
+    >
+      {fallbackLabel?.trim().slice(0, 1)}
+    </div>
   );
 }
