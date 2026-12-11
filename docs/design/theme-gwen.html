@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Seraphine · 主题 gwen · 咖啡甜心格温（抽象占位）</title>
+<style>
+  :root{
+    --bg:#FFF6EC; --surface:#FFFDF9; --surface-soft:#FFFBF4;
+    --ink:#3B2A22; --ink-soft:#5A4336; --muted:#6B5346;
+    --rose:#B25E7A; --rose-deep:#8E3F5B; --coffee:#6B4A3A; --coffee-deep:#4A3025;
+    --caramel:#C9975B; --cream:#F6E7D4; --line:#EEDCC8; --line-strong:#DFC6AA;
+    --danger:#A94456; --ok:#2E7D5B;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;width:1440px;height:900px;overflow:hidden;background:var(--bg)}
+  body{font-family:"Segoe UI Variable","Microsoft YaHei","微软雅黑",sans-serif;color:var(--ink);-webkit-font-smoothing:antialiased}
+  .canvas{
+    width:1440px;height:900px;padding:24px;display:flex;gap:24px;
+    background:
+      radial-gradient(620px 480px at 4% 4%,rgba(178,94,122,.14),transparent 62%),
+      radial-gradient(560px 460px at 96% 8%,rgba(201,151,91,.16),transparent 60%),
+      repeating-linear-gradient(0deg,rgba(178,94,122,.045) 0 14px,transparent 14px 28px),
+      repeating-linear-gradient(90deg,rgba(107,74,58,.045) 0 14px,transparent 14px 28px),
+      var(--bg);
+  }
+  .window{width:1000px;height:852px;flex:0 0 1000px;display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--line-strong);border-radius:22px;box-shadow:0 26px 60px rgba(107,74,58,.16);overflow:hidden}
+  .titlebar{height:36px;flex:0 0 36px;display:flex;align-items:center;justify-content:space-between;padding:0 10px 0 14px;background:var(--coffee);color:#FFF6EC;font-size:12px;font-weight:600}
+  .title-left{display:flex;align-items:center;gap:8px}
+  .logo-cup{width:18px;height:18px;color:#F6E7D4}
+  .title-badge{padding:1px 8px;border-radius:999px;background:rgba(255,246,236,.16);font-size:10px;font-weight:700;letter-spacing:.3px}
+  .window-controls{display:flex;gap:2px}
+  .wc{width:30px;height:24px;display:grid;place-items:center;border-radius:6px;color:#F6E7D4;font-size:13px}
+  .wc.close{color:#FFC7D4}
+  .app-body{flex:1;display:flex;min-height:0}
+  .sidebar{width:200px;flex:0 0 200px;display:flex;flex-direction:column;padding:14px 12px 16px;background:var(--surface-soft);border-right:1px solid var(--line)}
+  .brand{display:flex;align-items:center;gap:10px;padding:2px 6px 14px}
+  .brand-mark{width:34px;height:34px;border-radius:50% 50% 46% 46%;background:radial-gradient(circle at 35% 30%,#FFE9EF,#F3D9C0 60%,#D9A86C);border:1px solid var(--coffee);display:grid;place-items:center;color:var(--coffee-deep);font-size:14px;font-weight:800;box-shadow:0 6px 14px rgba(107,74,58,.18)}
+  .brand-name{font-size:14px;font-weight:750;letter-spacing:.3px}
+  .brand-sub{font-size:10px;color:var(--muted);margin-top:1px}
+  .nav{display:flex;flex-direction:column;gap:3px;margin-top:2px}
+  .nav-item{height:40px;display:flex;align-items:center;gap:10px;padding:0 10px;border-radius:10px;color:var(--ink-soft);font-size:13px;border-left:3px solid transparent}
+  .nav-item .ico{width:16px;height:16px;flex:0 0 16px;opacity:.75}
+  .nav-item.active{background:#F7E3E8;border-left-color:var(--rose);color:var(--rose-deep);font-weight:700}
+  .nav-item.active .ico{opacity:1}
+  .sidebar-actions{margin-top:auto;padding-top:12px;display:flex;justify-content:center;gap:12px;border-top:1px solid var(--line)}
+  .round-btn{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;background:#FFFDF9;border:1px solid var(--line-strong);color:var(--ink-soft);box-shadow:0 4px 10px rgba(107,74,58,.10)}
+  .round-btn .ico{width:17px;height:17px}
+  .content{flex:1;min-width:0;padding:22px 28px 20px;display:flex;flex-direction:column;gap:14px;overflow:hidden;background:linear-gradient(180deg,#FFFDF9,#FFF9F1)}
+  .page-head{display:flex;align-items:center;justify-content:space-between;padding:0 2px}
+  .page-head h1{margin:0;font-size:22px;font-weight:800;letter-spacing:.5px;color:var(--coffee-deep)}
+  .page-sub{font-size:11px;color:var(--muted);margin-top:3px}
+  .status-pill{display:inline-flex;align-items:center;gap:7px;height:28px;padding:0 12px;border-radius:999px;background:#F7E3E8;border:1px solid #E7C2CE;color:#7A2745;font-size:11px;font-weight:700}
+  .status-dot{width:7px;height:7px;border-radius:50%;background:var(--ok)}
+  .card{background:var(--surface);border:1px solid var(--line);border-radius:20px;box-shadow:0 10px 24px rgba(107,74,58,.08);position:relative}
+  .awning::before{content:"";position:absolute;top:0;left:18px;right:18px;height:4px;border-radius:0 0 4px 4px;background:repeating-linear-gradient(90deg,#F7E3E8 0 9px,#E3CBAA 9px 15px);opacity:.95}
+  .connect{display:flex;align-items:center;gap:14px;padding:18px 18px 14px;overflow:hidden}
+  .avatar{width:50px;height:50px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#FFE9EF,#F3C8D6 60%,#D990A9);border:1px solid var(--coffee);display:grid;place-items:center;color:#5A2334;font-size:18px;font-weight:800}
+  .connect-main{flex:1;min-width:0}
+  .connect-name{font-size:15px;font-weight:800}
+  .connect-meta{font-size:11px;color:var(--muted);margin-top:5px;display:flex;gap:8px;flex-wrap:wrap}
+  .chip{height:20px;padding:0 8px;border-radius:999px;border:1px solid var(--line-strong);background:#FFFBF4;color:var(--ink-soft);font-size:10px;display:inline-flex;align-items:center}
+  .connect-actions{display:flex;gap:8px;align-items:center}
+  .btn{height:32px;padding:0 14px;border-radius:12px;border:1px solid var(--line-strong);background:#fff;color:var(--ink-soft);font-size:12px;font-weight:650;display:inline-flex;align-items:center}
+  .btn.primary{background:var(--rose-deep);border-color:var(--rose-deep);color:#fff;box-shadow:0 8px 16px rgba(142,63,91,.24)}
+  .connect-art{width:86px;height:86px;flex:0 0 86px}
+  .art-note{position:absolute;right:16px;bottom:6px;font-size:9px;color:var(--muted)}
+  .rank-row{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  .rank{padding:16px 16px 14px;display:flex;gap:12px;align-items:center}
+  .emblem{width:50px;height:50px;flex:0 0 50px}
+  .rank-name{font-size:11px;color:var(--muted)}
+  .rank-tier{font-size:17px;font-weight:800;margin-top:2px;color:var(--coffee-deep)}
+  .rank-lp{font-size:10px;color:var(--rose-deep);margin-top:3px;font-weight:650}
+  .rank-stats{margin-left:auto;text-align:right}
+  .rank-win{font-size:15px;font-weight:800;color:var(--ok)}
+  .rank-record{font-size:10px;color:var(--muted);margin-top:2px}
+  .bar{height:6px;margin-top:9px;background:#F3E5D6;border-radius:999px;overflow:hidden}
+  .bar i{display:block;height:100%;background:linear-gradient(90deg,var(--rose),#E7A9BC);border-radius:999px}
+  .matches{padding:13px 16px 8px}
+  .matches-head{display:flex;align-items:center;justify-content:space-between;padding:0 2px 6px}
+  .matches-head h2{margin:0;font-size:13px;font-weight:800;color:var(--coffee-deep)}
+  .link{font-size:11px;color:var(--rose-deep);font-weight:650}
+  .match-row{display:flex;align-items:center;gap:12px;height:44px;border-top:1px dashed #EAD8C2}
+  .match-row:first-of-type{border-top:0}
+  .champ{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;color:#5A2334;font-size:11px;font-weight:800;background:#F7C9D6;border:1px solid var(--coffee)}
+  .champ.pink{background:#F3B7C8}
+  .champ.mint{background:#CFE8D9}
+  .champ.sky{background:#D9E4F2}
+  .match-main{flex:1;min-width:0}
+  .match-q{font-size:12px;font-weight:650}
+  .match-time{font-size:10px;color:var(--muted);margin-top:2px}
+  .kda{font-size:12px;color:var(--ink-soft);font-variant-numeric:tabular-nums;min-width:74px;text-align:right}
+  .result{width:44px;height:22px;display:grid;place-items:center;font-size:10px;font-weight:800;border-radius:999px}
+  .result.win{background:#E2F3E9;color:#1F6247}
+  .result.loss{background:#FBE2E7;color:#8E1F3B}
+  .footnote{font-size:9px;color:var(--muted);padding:0 4px;margin-top:auto}
+  /* 368 specimen */
+  .specimen{width:368px;height:852px;flex:0 0 368px;display:flex;flex-direction:column;gap:12px}
+  .specimen-label{font-size:11px;color:var(--muted);padding:2px 2px 0;display:flex;justify-content:space-between}
+  .specimen-label b{color:var(--ink);font-weight:750}
+  .dialog{width:368px;height:100%;display:flex;flex-direction:column;background:#FFFDF9;border:1px solid var(--line-strong);border-radius:20px;box-shadow:0 22px 50px rgba(107,74,58,.16);padding:16px;position:relative;overflow:hidden}
+  .dialog::before{content:"";position:absolute;top:0;left:18px;right:18px;height:5px;border-radius:0 0 5px 5px;background:repeating-linear-gradient(90deg,#F7E3E8 0 10px,#E3CBAA 10px 16px)}
+  .dialog-head{display:flex;align-items:flex-start;justify-content:space-between;padding:4px 0 10px}
+  .dialog-head h3{margin:0;font-size:15px;font-weight:800;color:var(--coffee-deep)}
+  .dialog-head p{margin:4px 0 0;font-size:10px;color:var(--muted)}
+  .x{width:28px;height:28px;border-radius:50%;border:1px solid var(--line);background:#FFFBF4;color:var(--ink-soft);font-size:14px;line-height:1}
+  .search{height:36px;border-radius:12px;border:1px solid var(--line-strong);background:#FFFBF4;display:flex;align-items:center;padding:0 12px;color:#8A7362;font-size:11px;gap:8px}
+  .search .ico{width:14px;height:14px;opacity:.75}
+  .grid{display:grid;grid-template-columns:repeat(5,1fr);gap:10px 8px;padding:14px 2px 6px}
+  .tile{display:flex;flex-direction:column;align-items:center;gap:4px;background:none;border:0;padding:0;color:var(--ink-soft)}
+  .tile-face{width:48px;height:48px;border-radius:50% 50% 44% 44%;display:grid;place-items:center;color:#5A2334;font-size:15px;font-weight:800;background:#F7C9D6;border:1px solid var(--coffee)}
+  .tile:nth-child(3n) .tile-face{background:#F3D9C0}
+  .tile:nth-child(4n) .tile-face{background:#CFE8D9}
+  .tile:nth-child(5n) .tile-face{background:#E7D9F2}
+  .tile.sel .tile-face{box-shadow:0 0 0 3px #FFFDF9,0 0 0 5px var(--rose-deep)}
+  .tile-name{font-size:9px;color:var(--muted)}
+  .dialog-foot{margin-top:auto;display:flex;gap:8px;justify-content:flex-end;padding-top:12px;border-top:1px dashed #EAD8C2}
+  .dialog-foot .btn{height:34px;min-width:64px;justify-content:center;border-radius:12px}
+  .dialog-foot .primary{background:var(--rose-deep);color:#fff;border-color:var(--rose-deep)}
+</style>
+</head>
+<body>
+<div class="canvas">
+  <div class="window">
+    <div class="titlebar">
+      <div class="title-left"><svg class="logo-cup" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 7h10v6a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3Z"/><path d="M14 8h2.2a1.8 1.8 0 0 1 0 3.6H14M6 4.5c.6-.6 1.2-.6 1.8 0M10 4.5c.6-.6 1.2-.6 1.8 0"/></svg><span>Seraphine</span><span class="title-badge">gwen</span></div>
+      <div class="window-controls"><span class="wc">–</span><span class="wc">□</span><span class="wc close">×</span></div>
+    </div>
+    <div class="app-body">
+      <aside class="sidebar">
+        <div class="brand"><div class="brand-mark">G</div><div><div class="brand-name">Seraphine</div><div class="brand-sub">英雄联盟助手</div></div></div>
+        <nav class="nav">
+          <div class="nav-item active"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2.5 7.5 8 2.8l5.5 4.7v5.2a.8.8 0 0 1-.8.8H9V9.6H7v3.9H3.3a.8.8 0 0 1-.8-.8Z"/></svg>首页</div>
+          <div class="nav-item"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="5.4" r="2.6"/><path d="M3.2 13.4c.7-2.5 2.5-3.7 4.8-3.7s4.1 1.2 4.8 3.7"/></svg>个人信息</div>
+          <div class="nav-item"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="7" cy="7" r="4"/><path d="m10.2 10.2 3 3"/></svg>搜索信息</div>
+          <div class="nav-item"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 3.6 12.4 13M3 12.4 12.4 3"/></svg>对局信息</div>
+          <div class="nav-item"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.4" y="5" width="11.2" height="6.4" rx="2.2"/><path d="M5.2 8.2h1.6M6 7.4v1.6M10.4 8.2h.1M11.3 9h.1"/></svg>游戏功能</div>
+          <div class="nav-item"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 2.6 9.7 6l3.7.5-2.7 2.6.7 3.7L8 11l-3.4 1.8.7-3.7L2.6 6.5 6.3 6Z"/></svg>OP.GG</div>
+          <div class="nav-item"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 2.4 13.2 5.2v5.6L8 13.6 2.8 10.8V5.2Z"/><path d="M8 8v5.6M2.8 5.2 8 8l5.2-2.8"/></svg>云顶之弈</div>
+          <div class="nav-item"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="m10.6 2.6 2.8 2.8-1.7 1.7-2.8-2.8Zm-2.3 4.6-5 5v1.8h1.8l5-5"/></svg>辅助工具</div>
+          <div class="nav-item"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="2.2"/><path d="M8 2.3v1.5M8 12.2v1.5M2.3 8h1.5M12.2 8h1.5M4 4l1 1M11 11l1 1M12 4l-1 1M5 11l-1 1"/></svg>设置</div>
+        </nav>
+        <div class="sidebar-actions">
+          <div class="round-btn" title="一键修复客户端（窗口 + 无限加载）" aria-label="一键修复客户端（窗口 + 无限加载）"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="m10.4 2.4 3.2 3.2-1.8 1.8-3.2-3.2ZM8.2 5.9l-5.6 5.6v1.9h1.9l5.6-5.6"/></svg></div>
+          <div class="round-btn" title="重启客户端" aria-label="重启客户端"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12.8 8a4.8 4.8 0 1 1-1.4-3.4M12.8 2.8v2.6h-2.6"/></svg></div>
+        </div>
+      </aside>
+      <main class="content">
+        <div class="page-head">
+          <div><h1>首页</h1><div class="page-sub">12月9日 · 黑色玫瑰 · 今日 4 局</div></div>
+          <div class="status-pill"><span class="status-dot"></span>已连接 · HN1</div>
+        </div>
+        <section class="card connect awning">
+          <div class="avatar">M</div>
+          <div class="connect-main">
+            <div class="connect-name">Mcloud#HN1</div>
+            <div class="connect-meta"><span class="chip">Lv. 386</span><span class="chip">黑色玫瑰</span><span class="chip">League Client · PID 32552</span></div>
+          </div>
+          <div class="connect-actions"><button class="btn">查看战绩</button><button class="btn primary">开始对局</button></div>
+          <svg class="connect-art" viewBox="0 0 86 86" aria-label="咖啡甜心主题抽象立绘占位">
+            <circle cx="43" cy="42" r="32" fill="#FFF1E4" stroke="#6B4A3A" stroke-width="1.5"/>
+            <ellipse cx="43" cy="66" rx="24" ry="5" fill="#E9D3BA" stroke="#6B4A3A" stroke-width="1.2"/>
+            <path d="M25 40h30v14a12 12 0 0 1-12 12h-6a12 12 0 0 1-12-12Z" fill="#F7E3E8" stroke="#6B4A3A" stroke-width="1.5"/>
+            <path d="M55 44h5a6 6 0 0 1 0 12h-5" fill="none" stroke="#6B4A3A" stroke-width="1.5"/>
+            <path d="M32 34c-3-4 3-6 0-10M42 34c-3-4 3-6 0-10M52 34c-3-4 3-6 0-10" fill="none" stroke="#B25E7A" stroke-width="1.7" stroke-linecap="round"/>
+            <path d="M36 46h8M36 51h12" stroke="#B25E7A" stroke-width="1.2" stroke-linecap="round"/>
+            <circle cx="30" cy="26" r="2" fill="#C9975B"/><circle cx="58" cy="24" r="1.6" fill="#B25E7A"/>
+          </svg>
+          <span class="art-note">甜点/咖啡杯抽象占位（内联 SVG）</span>
+        </section>
+        <div class="rank-row">
+          <section class="card rank awning">
+            <svg class="emblem" viewBox="0 0 50 50" aria-label="段位徽章占位">
+              <circle cx="25" cy="25" r="21" fill="#FFF1E4" stroke="#8E3F5B" stroke-width="1.5"/>
+              <path d="M25 10c4 5 10 6 10 12 0 7-6 12-10 16-4-4-10-9-10-16 0-6 6-7 10-12Z" fill="#F3B7C8" stroke="#6B4A3A" stroke-width="1.4"/>
+              <path d="M25 16c2 3 5 4 5 8 0 4-3 7-5 9-2-2-5-5-5-9 0-4 3-5 5-8Z" fill="#B25E7A"/>
+            </svg>
+            <div><div class="rank-name">单双排</div><div class="rank-tier">翡翠 II</div><div class="rank-lp">62 LP · 目标 钻石</div><div class="bar"><i style="width:62%"></i></div></div>
+            <div class="rank-stats"><div class="rank-win">56%</div><div class="rank-record">34胜 27负</div></div>
+          </section>
+          <section class="card rank awning">
+            <svg class="emblem" viewBox="0 0 50 50" aria-label="段位徽章占位">
+              <circle cx="25" cy="25" r="21" fill="#FFF7EC" stroke="#6B4A3A" stroke-width="1.5"/>
+              <path d="M15 20h20l-2.5 16h-15Z" fill="#F3D9C0" stroke="#6B4A3A" stroke-width="1.4"/>
+              <path d="M18 16c2-3 4-3 6 0 2-3 4-3 6 0 2-3 4-3 6 0" fill="none" stroke="#B25E7A" stroke-width="1.6" stroke-linecap="round"/>
+              <circle cx="21" cy="26" r="1.4" fill="#B25E7A"/><circle cx="29" cy="28" r="1.2" fill="#C9975B"/>
+            </svg>
+            <div><div class="rank-name">灵活组排</div><div class="rank-tier">铂金 I</div><div class="rank-lp">30 LP</div><div class="bar"><i style="width:30%;background:linear-gradient(90deg,#C9975B,#F3D9C0)"></i></div></div>
+            <div class="rank-stats"><div class="rank-win">52%</div><div class="rank-record">18胜 16负</div></div>
+          </section>
+        </div>
+        <section class="card matches">
+          <div class="matches-head"><h2>最近对局</h2><span class="link">查看全部</span></div>
+          <div class="match-row"><div class="champ sky">艾</div><div class="match-main"><div class="match-q">艾希 · 单双排</div><div class="match-time">12-09 00:32 · 28分钟</div></div><div class="kda">8 / 2 / 11</div><div class="result win">胜利</div></div>
+          <div class="match-row"><div class="champ pink">烬</div><div class="match-main"><div class="match-q">烬 · 单双排</div><div class="match-time">12-08 23:54 · 31分钟</div></div><div class="kda">3 / 6 / 5</div><div class="result loss">失败</div></div>
+          <div class="match-row"><div class="champ mint">璐</div><div class="match-main"><div class="match-q">璐璐 · 灵活组排</div><div class="match-time">12-08 22:40 · 24分钟</div></div><div class="kda">2 / 1 / 18</div><div class="result win">胜利</div></div>
+          <div class="match-row"><div class="champ pink">盲</div><div class="match-main"><div class="match-q">李青 · 极地大乱斗</div><div class="match-time">12-08 21:08 · 19分钟</div></div><div class="kda">12 / 7 / 22</div><div class="result win">胜利</div></div>
+        </section>
+        <div class="footnote">立绘 / 图标 / 徽章均为内联 SVG 或 CSS 抽象占位，不含外部图片与字体；仅借鉴咖啡甜心的奶油/咖啡/甜点气质，未使用角色原画。</div>
+      </main>
+    </div>
+  </div>
+  <aside class="specimen">
+    <div class="specimen-label"><span><b>选择英雄</b> · 弹窗样例</span><span>368px</span></div>
+    <div class="dialog">
+      <div class="dialog-head"><div><h3>选择英雄</h3><p>搜索名称或 ID，支持拼音与别名</p></div><button class="x" aria-label="关闭">×</button></div>
+      <div class="search"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="7" cy="7" r="4"/><path d="m10.2 10.2 3 3"/></svg>搜索名称或 ID</div>
+      <div class="grid">
+        <button class="tile sel" aria-label="艾希（占位）"><span class="tile-face">艾</span><span class="tile-name">艾希</span></button>
+        <button class="tile" aria-label="盖伦（占位）"><span class="tile-face">盖</span><span class="tile-name">盖伦</span></button>
+        <button class="tile" aria-label="烬（占位）"><span class="tile-face">烬</span><span class="tile-name">烬</span></button>
+        <button class="tile" aria-label="薇恩（占位）"><span class="tile-face">薇</span><span class="tile-name">薇恩</span></button>
+        <button class="tile" aria-label="璐璐（占位）"><span class="tile-face">璐</span><span class="tile-name">璐璐</span></button>
+        <button class="tile" aria-label="李青（占位）"><span class="tile-face">盲</span><span class="tile-name">李青</span></button>
+        <button class="tile" aria-label="亚索（占位）"><span class="tile-face">亚</span><span class="tile-name">亚索</span></button>
+        <button class="tile" aria-label="劫（占位）"><span class="tile-face">劫</span><span class="tile-name">劫</span></button>
+        <button class="tile" aria-label="悠米（占位）"><span class="tile-face">悠</span><span class="tile-name">悠米</span></button>
+        <button class="tile" aria-label="洛（占位）"><span class="tile-face">洛</span><span class="tile-name">洛</span></button>
+        <button class="tile" aria-label="卡莎（占位）"><span class="tile-face">卡</span><span class="tile-name">卡莎</span></button>
+        <button class="tile" aria-label="布隆（占位）"><span class="tile-face">布</span><span class="tile-name">布隆</span></button>
+        <button class="tile" aria-label="阿狸（占位）"><span class="tile-face">狸</span><span class="tile-name">阿狸</span></button>
+        <button class="tile" aria-label="锐雯（占位）"><span class="tile-face">锐</span><span class="tile-name">锐雯</span></button>
+        <button class="tile" aria-label="瑟庄妮（占位）"><span class="tile-face">瑟</span><span class="tile-name">瑟庄妮</span></button>
+      </div>
+      <div class="dialog-foot"><button class="btn">取消</button><button class="btn primary">确定</button></div>
+    </div>
+  </aside>
+</div>
+</body>
+</html>
