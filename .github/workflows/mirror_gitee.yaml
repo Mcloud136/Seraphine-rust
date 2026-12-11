@@ -21,6 +21,7 @@ concurrency:
 jobs:
   mirror:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     env:
       GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
       GITEE_REMOTE: https://wxbns:${{ secrets.GITEE_TOKEN }}@gitee.com/wxbns/seraphine-rust.git

@@ -19,9 +19,15 @@ on:
 permissions:
   contents: write
 
+# Snapshot runs commit to main; keep them serialised so two runs never race.
+concurrency:
+  group: aram-data
+  cancel-in-progress: false
+
 jobs:
   update:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     env:
       GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
       GITEE_OWNER: wxbns

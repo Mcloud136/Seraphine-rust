@@ -1,10 +1,22 @@
-#define AppVersion GetEnv("SERAPHINE_INSTALLER_VERSION")
+; Seraphine Rust — Chinese installer.
+; Requires Inno Setup 6.3+ (ArchitecturesAllowed=x64compatible); CI compiles it
+; with the latest stable Inno Setup 7.x.
+;
+; The version comes from the command line as /DAppVersion=<version>, which is
+; the documented way to parameterise a script. A local run may still export
+; SERAPHINE_INSTALLER_VERSION instead (kept for backwards compatibility).
+#ifndef AppVersion
+  #define AppVersion GetEnv("SERAPHINE_INSTALLER_VERSION")
+#endif
 #if AppVersion == ""
-#error SERAPHINE_INSTALLER_VERSION is required
+  #error AppVersion is required: pass /DAppVersion=<version> or set SERAPHINE_INSTALLER_VERSION
 #endif
 #define AppName "Seraphine Rust"
 #define AppExe "seraphine-app.exe"
 #define SourceExe "..\rust\app\src-tauri\target\release\seraphine-app.exe"
+; `tauri build` copies bundle.resources here; the file list below ships it when
+; the folder exists (a clean CI checkout only carries the tracked `.gitkeep`).
+#define SourceResources "..\rust\app\src-tauri\target\release\theme-assets"
 
 [Setup]
 AppId={{8f3c2a1e-6b7d-4c5e-9a0f-2d1b3c4e5f67}
@@ -30,6 +42,7 @@ OutputDir=Output
 OutputBaseFilename=SeraphineRust-{#AppVersion}-setup-zh
 SetupIconFile=..\rust\app\src-tauri\icons\icon.ico
 UninstallDisplayIcon={app}\{#AppExe}
+UninstallDisplayName={#AppName}
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
@@ -50,6 +63,9 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [Files]
 Source: "{#SourceExe}"; DestDir: "{app}"; DestName: "{#AppExe}"; Flags: ignoreversion
 Source: "ChineseSimplified-LICENSE.txt"; DestDir: "{app}\ThirdPartyLicenses"; Flags: ignoreversion
+; Optional: matches the NSIS payload when the build produced the curated
+; artwork (local release builds); skipped on a clean checkout.
+Source: "{#SourceResources}\*"; DestDir: "{app}\theme-assets"; Excludes: ".gitkeep"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"

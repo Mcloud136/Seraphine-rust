@@ -9,9 +9,29 @@ on:
 permissions:
   contents: write
 
+# A tag release runs to completion even if another tag is pushed meanwhile:
+# publishing is not idempotent, so never cancel it half way.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # Latest Node.js LTS supported by the GitHub-hosted runners.
+  NODE_VERSION: "26"
+  # Latest stable Inno Setup compiler, downloaded from its official GitHub
+  # release (the windows-latest image only ships the 6.x line).
+  INNO_SETUP_URL: "https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe"
+  INNO_SETUP_VERSION: "7.1.1"
+  # SHA-256 of the pinned installer, verified before it is executed.
+  INNO_SETUP_SHA256: "8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0"
+  # Complete artwork archive published on the `theme-assets` release; the
+  # repository itself stays free of the curated art.
+  THEME_ASSETS_URL: "https://github.com/${{ github.repository }}/releases/download/theme-assets/theme-assets.zip"
+
 jobs:
   release:
     runs-on: windows-latest
+    timeout-minutes: 90
     env:
       GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
       GITEE_OWNER: wxbns
@@ -23,7 +43,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: ${{ env.NODE_VERSION }}
           cache: npm
           cache-dependency-path: rust/app/package-lock.json
 
@@ -63,6 +83,17 @@ jobs:
         working-directory: rust/app
         run: npm test
 
+      - name: Restore theme artwork
+        shell: bash
+        run: |
+          curl -fsSL --retry 3 --retry-delay 2 -o "$RUNNER_TEMP/theme-assets.zip" "$THEME_ASSETS_URL"
+          mkdir -p rust/app/src-tauri/resources
+          unzip -q -o "$RUNNER_TEMP/theme-assets.zip" -d rust/app/src-tauri/resources
+          rm -f rust/app/src-tauri/resources/theme-assets/.gitkeep
+          test -f rust/app/src-tauri/resources/theme-assets/manifest.json
+          test -f rust/app/src-tauri/resources/theme-assets/skins/bat/follower-idle.png
+          echo "theme artwork restored: $(find rust/app/src-tauri/resources/theme-assets -type f | wc -l) files"
+
       - name: Build signed installer
         working-directory: rust/app
         shell: bash
@@ -71,40 +102,54 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: npx tauri build
 
-      - name: Build Chinese installer
-        shell: bash
+      - name: Build Chinese installer (Inno Setup 7)
+        shell: pwsh
         env:
           SERAPHINE_INSTALLER_VERSION: ${{ steps.version.outputs.value }}
         run: |
-          version="${{ steps.version.outputs.value }}"
-          iscc=""
-          for candidate in \
-            "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" \
-            "/c/Program Files/Inno Setup 6/ISCC.exe" \
-            "/c/Program Files/Inno Setup 7/ISCC.exe"; do
-            if [ -f "$candidate" ]; then
-              iscc="$candidate"
-              break
-            fi
-          done
-          if [ -z "$iscc" ]; then
-            choco install innosetup --no-progress -y
-            for candidate in \
-              "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" \
-              "/c/Program Files/Inno Setup 6/ISCC.exe"; do
-              if [ -f "$candidate" ]; then
-                iscc="$candidate"
-                break
-              fi
-            done
-          fi
-          if [ -z "$iscc" ]; then
-            echo "ISCC not found"
-            exit 1
-          fi
-          "$iscc" installer/seraphine-rust.iss
-          test -f "installer/Output/SeraphineRust-${version}-setup-zh.exe"
-          echo "Chinese installer built for $version"
+          $ErrorActionPreference = 'Stop'
+          $version = $env:SERAPHINE_INSTALLER_VERSION
+          if ([string]::IsNullOrWhiteSpace($version)) { throw 'SERAPHINE_INSTALLER_VERSION is empty' }
+
+          function Find-InnoSeven {
+            $roots = @($env:ProgramFiles, ${env:ProgramFiles(x86)}) |
+              Where-Object { $_ -and (Test-Path $_) }
+            $candidates = foreach ($root in $roots) {
+              Get-ChildItem -Path $root -Directory -Filter 'Inno Setup 7*' -ErrorAction SilentlyContinue |
+                ForEach-Object { Join-Path $_.FullName 'ISCC.exe' }
+            }
+            $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          }
+
+          # The windows-latest image ships the Inno Setup 6.x line, so install the
+          # latest stable 7.x from the official GitHub release when it is missing.
+          # The download is pinned by version and verified against the published
+          # SHA-256 before it is executed.
+          $iscc = Find-InnoSeven
+          if (-not $iscc) {
+            $setup = Join-Path $env:RUNNER_TEMP "innosetup-$env:INNO_SETUP_VERSION-x64.exe"
+            Write-Host "Downloading Inno Setup $env:INNO_SETUP_VERSION from $env:INNO_SETUP_URL"
+            Invoke-WebRequest -Uri $env:INNO_SETUP_URL -OutFile $setup -UseBasicParsing
+            $actual = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($actual -ne $env:INNO_SETUP_SHA256.ToLowerInvariant()) {
+              throw "Inno Setup SHA256 mismatch: expected $env:INNO_SETUP_SHA256, got $actual"
+            }
+            Start-Process -FilePath $setup -Wait -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-','/NOICONS'
+            $iscc = Find-InnoSeven
+          }
+          if (-not $iscc) { throw 'ISCC.exe (Inno Setup 7) was not found' }
+          Write-Host "ISCC: $iscc"
+
+          # The version travels as a compile-time define, which is the documented
+          # way to parameterise a script from the command line.
+          & $iscc /Qp "/DAppVersion=$version" 'installer\seraphine-rust.iss'
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
+
+          $output = "installer\Output\SeraphineRust-$version-setup-zh.exe"
+          if (-not (Test-Path $output)) { throw "missing $output" }
+          $size = [math]::Round((Get-Item $output).Length / 1MB, 2)
+          if ($size -lt 1) { throw "installer looks truncated ($size MiB)" }
+          Write-Host "Chinese installer: $output ($size MiB)"
 
       - name: Build latest.json
         shell: bash
