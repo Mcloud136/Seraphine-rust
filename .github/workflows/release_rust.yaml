@@ -84,15 +84,20 @@ jobs:
         run: npm test
 
       - name: Restore theme artwork
-        shell: bash
+        shell: pwsh
         run: |
-          curl -fsSL --retry 3 --retry-delay 2 -o "$RUNNER_TEMP/theme-assets.zip" "$THEME_ASSETS_URL"
-          mkdir -p rust/app/src-tauri/resources
-          unzip -q -o "$RUNNER_TEMP/theme-assets.zip" -d rust/app/src-tauri/resources
-          rm -f rust/app/src-tauri/resources/theme-assets/.gitkeep
-          test -f rust/app/src-tauri/resources/theme-assets/manifest.json
-          test -f rust/app/src-tauri/resources/theme-assets/skins/bat/follower-idle.png
-          echo "theme artwork restored: $(find rust/app/src-tauri/resources/theme-assets -type f | wc -l) files"
+          $ErrorActionPreference = 'Stop'
+          $archive = Join-Path $env:RUNNER_TEMP 'theme-assets.zip'
+          Invoke-WebRequest -Uri $env:THEME_ASSETS_URL -OutFile $archive -UseBasicParsing
+          if ((Get-Item $archive).Length -lt 1MB) { throw 'theme-assets.zip looks truncated' }
+          $dest = Join-Path $PWD 'rust/app/src-tauri/resources'
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+          Expand-Archive -Path $archive -DestinationPath $dest -Force
+          Remove-Item (Join-Path $dest 'theme-assets/.gitkeep') -ErrorAction SilentlyContinue
+          if (-not (Test-Path (Join-Path $dest 'theme-assets/manifest.json'))) { throw 'theme-assets/manifest.json missing after restore' }
+          if (-not (Test-Path (Join-Path $dest 'theme-assets/skins/bat/follower-idle.png'))) { throw 'bat artwork missing after restore' }
+          $count = (Get-ChildItem (Join-Path $dest 'theme-assets') -Recurse -File).Count
+          Write-Host "theme artwork restored: $count files"
 
       - name: Build signed installer
         working-directory: rust/app
