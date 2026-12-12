@@ -1,11 +1,11 @@
 {
-  "notes": "Seraphine Rust 2.1.1",
+  "notes": "Seraphine Rust 2.2.0",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSSmpKQmlzbmw5UmhzNEVPZFZZaWxRV0xxMUQwQXJVamNvZmYxUnBFMzdKcXN4WE42MW1KWUVIeEN3aEc5SU5rN2FlUllqTldSdzgxem1kR3BGWklOWTQwWndjaE5qV2dNPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MDg5ODI1CWZpbGU6U2VyYXBoaW5lIFJ1c3RfMi4xLjFfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjIuMS4xCndLU29JYzNNNVVsanY3SEFPN0tpdmFxeWwxSCtxcEZ2aFNrelcydWZMUUJPLzgzNWV5Q3F6bWJBK2lQMkRzZmYweWh6Mnh4bFJZNjUrU3VzclpFckNRPT0K",
-      "url": "https://gitee.com/wxbns/seraphine-rust/releases/download/v2.1.1/Seraphine.Rust_2.1.1_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSSmpKQmlzbmw5UnVmQ2xpaXo5dXhBQ3RvK3YyRnFDUEo3Rk56MUJlZTQrWjBVcUhFUTZndVk3cFF4VVRiSG9aK1h3Z2p3Wk9nY0UwOEpod0dHcDRydDFhWDFFaDJmR3dJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MTAwNzIxCWZpbGU6U2VyYXBoaW5lIFJ1c3RfMi4yLjBfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjIuMi4wClZzcm40cFRVZzdUUzAyb0hLRFRjUDRIODBjSVNTZ3RyQVJadk1WOWZSRHI2QTdIQVFZTXlkVC9iQ0dBOFltSUN1cGxLZS9BbGMwcDErU2tuRUZuTUNnPT0K",
+      "url": "https://gitee.com/wxbns/seraphine-rust/releases/download/v2.2.0/Seraphine.Rust_2.2.0_x64-setup.exe"
     }
   },
-  "pub_date": "2026-12-12T15:37:14Z",
-  "version": "2.1.1"
+  "pub_date": "2026-12-12T18:38:49Z",
+  "version": "2.2.0"
 }
