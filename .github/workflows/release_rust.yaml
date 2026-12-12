@@ -89,7 +89,8 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $archive = Join-Path $env:RUNNER_TEMP 'theme-assets.zip'
           Invoke-WebRequest -Uri $env:THEME_ASSETS_URL -OutFile $archive -UseBasicParsing
-          if ((Get-Item $archive).Length -lt 1MB) { throw 'theme-assets.zip looks truncated' }
+          # An HTML error page is a few KB; the real archive is ~680 KB.
+          if ((Get-Item $archive).Length -lt 64KB) { throw 'theme-assets.zip looks truncated' }
           $dest = Join-Path $PWD 'rust/app/src-tauri/resources'
           New-Item -ItemType Directory -Force -Path $dest | Out-Null
           Expand-Archive -Path $archive -DestinationPath $dest -Force
