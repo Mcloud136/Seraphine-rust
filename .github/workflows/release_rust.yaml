@@ -95,8 +95,8 @@ jobs:
           New-Item -ItemType Directory -Force -Path $dest | Out-Null
           Expand-Archive -Path $archive -DestinationPath $dest -Force
           Remove-Item (Join-Path $dest 'theme-assets/.gitkeep') -ErrorAction SilentlyContinue
-          if (-not (Test-Path (Join-Path $dest 'theme-assets/manifest.json'))) { throw 'theme-assets/manifest.json missing after restore' }
-          if (-not (Test-Path (Join-Path $dest 'theme-assets/skins/bat/follower-idle.png'))) { throw 'bat artwork missing after restore' }
+          if (-not (Test-Path (Join-Path $dest 'theme-assets/skins/grok/manifest.json'))) { throw 'grok manifest missing after restore' }
+          if (-not (Test-Path (Join-Path $dest 'theme-assets/skins/bat/follower-idle.webp'))) { throw 'bat artwork missing after restore' }
           $count = (Get-ChildItem (Join-Path $dest 'theme-assets') -Recurse -File).Count
           Write-Host "theme artwork restored: $count files"
 
