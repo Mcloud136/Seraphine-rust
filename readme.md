@@ -1,22 +1,44 @@
 # Seraphine Rust
 
-简体中文 · Windows 10/11 x64 · v2.0.7
+简体中文 · Windows 10/11 x64 · **v2.1.1**
 
-Seraphine Rust 是英雄联盟战绩查询与辅助工具的 Rust/Tauri 重写版：保留原有查询、对局信息、OP.GG、云顶之弈、ARAM 与自动化能力，同时把启动、主进程占用、写操作可靠性和国内下载/更新体验整体重做。
+> 英雄联盟战绩查询与辅助工具：Rust / Tauri 2 重写，支持国服 HN1、OP.GG、云顶之弈（TFT）、极地大乱斗（ARAM）、实时对局信息与自动化。启动更快、内存更低，写操作带允许清单、阶段校验与读回确认。
 
-[下载安装](#下载与安装) · [性能对比](#性能对比) · [功能](#功能) · [更新机制](#更新机制) · [从源码构建](#从源码构建) · [致谢](#致谢)
+[下载安装](#下载与安装) · [2.1.1 更新](#211-更新) · [性能对比](#性能对比) · [功能](#功能) · [常见问题](#常见问题) · [更新机制](#更新机制) · [从源码构建](#从源码构建) · [致谢](#致谢)
 
 [![License](https://img.shields.io/github/license/Mcloud136/Seraphine-rust?label=License)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/Mcloud136/Seraphine-rust?label=Release)](https://github.com/Mcloud136/Seraphine-rust/releases/latest)
+[![Platform](https://img.shields.io/badge/Windows-10%2F11%20x64-0078D6?logo=windows)](https://github.com/Mcloud136/Seraphine-rust/releases/latest)
+[![Tech](https://img.shields.io/badge/Tauri%202-Rust%20%2B%20React-24C8DB?logo=tauri)](https://tauri.app/)
 [![Gitee](https://img.shields.io/badge/Gitee-wxbns%2Fseraphine--rust-c71d23)](https://gitee.com/wxbns/seraphine-rust)
 
 ## 简介
 
-- **技术栈**：Tauri 2 + Rust 业务核心 + React 18 + Fluent UI v9。
-- **开箱即用**：无需环境变量或隐藏开关；自动接受默认开启，自动禁用/选用/技能在“游戏功能”中按需启用。所有写入仍经过允许清单、阶段校验、读回确认与写守卫。
+- **技术栈**：Tauri 2 + Rust 业务核心 + React 18 + Fluent UI v9；前端跑在 WebView2（Edge Chromium）里，主题由 CSS 变量与图片层组成。
+- **开箱即用**：无需环境变量或隐藏开关；自动接受默认开启，自动禁用/选用/技能在「游戏功能」中按需启用。所有写入仍经过允许清单、阶段校验、读回确认与写守卫。
+- **角色主题**：两套皮肤——「Grok 金发哥特」（Ani）与深色的「Grok 蝙蝠娘」。主题素材按显示尺寸重编码为 WebP（约 **680 KiB**），经 Tauri 资源协议直接加载，首帧更快。
 - **双源分发**：GitHub 负责构建与签名，Gitee 提供国内下载与更新；更新检查 Gitee 优先、GitHub 回退。
-- **安装包**：NSIS 自动更新包（约 4.36 MB）与全中文 Inno Setup 安装包（约 6.12 MB）。
+- **安装包**：NSIS 自动更新包（约 **4.98 MiB**）与全中文 Inno Setup 安装包（约 **6.62 MiB**），两者都自带主题素材。
 - **许可**：MIT；安装包内含中文用户协议。
+
+## 2.1.1 更新
+
+**修复**
+
+- **OP.GG「获取失败」**：锁定的默认参数被写成非法值（`region=all`），OP.GG 弹窗每次请求都被参数校验拒绝。现改为 `kr / emerald_plus / ADC`，并在错误信息中带出具体参数，便于定位。
+- **重复卸载项**：Inno 版与 NSIS 版安装到同一目录时会出现两条「应用和功能」记录。Inno 安装程序现在会先静默卸载旧 NSIS 版并清理其残留卸载器，列表只保留一条。
+- 中文安装包不再残留上一版的 PNG 素材目录。
+
+**改进**
+
+- **OP.GG 弹窗沉浸式**：无边框窗口，自绘 36px 拖拽条（品牌 + 最小化/关闭），使用皮肤配色与主题背景；英雄名移到头像下方，段位角标置于头像右下角。
+- **设置自动保存**：「常规 / 外观 / 对局信息」与「游戏功能」全部即改即存（保存中 / 已保存 / 未保存提示），关闭窗口前先落盘。
+- 窗口背景可见度提升（透明度 0.55 → 0.65），磨砂卡片上的文字对比度仍 ≥ 4.5:1。
+
+**体积**
+
+- 只保留 Grok 两套主题；素材从 1024/512/256 混用的 PNG（约 32.3 MiB）改为按显示尺寸的 WebP（约 680 KiB）。
+- 启动时会替换变化的素材并清理不再随包发布的文件；本机实测缓存从 192 MB 降到 772 KB。
 
 ## 性能对比
 
@@ -30,11 +52,9 @@ Seraphine Rust 是英雄联盟战绩查询与辅助工具的 Rust/Tauri 重写�
 | 主进程 Working Set（启动后 8 s） | 262.0 MB | 107.2 MB | 约 -59% |
 | 空闲 CPU（20 s，单核百分比） | 2.73% | 1.25% | 约 -54% |
 
-
-
 ### 游戏内帧时间 A/B
 
-同一局匹配对局内做两对相邻窗口的“应用运行 / 停止应用”切换，PresentMon 采样 60 s：
+同一局匹配对局内做两对相邻窗口的「应用运行 / 停止应用」切换，PresentMon 采样 60 s：
 
 | 采样 | 应用 | 平均 FPS | p50 | p95 | p99 | >50 ms |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -69,7 +89,7 @@ Seraphine Rust 是英雄联盟战绩查询与辅助工具的 Rust/Tauri 重写�
 ### 国服化体验
 
 - 英雄搜索支持称号、玩家常用昵称、全拼、首字母与英文别名。
-- 英雄 → 皮肤两步选择，大图预览与返回；支持“联盟不朽阿狸”签名版。
+- 英雄 → 皮肤两步选择，大图预览与返回；支持「联盟不朽阿狸」签名版。
 - 国服术语、正式服图标、中文段位；368 px 卡片与可折叠侧边栏。
 - 用户看到友好错误文案，技术细节只写入日志。
 
@@ -77,23 +97,39 @@ Seraphine Rust 是英雄联盟战绩查询与辅助工具的 Rust/Tauri 重写�
 
 | 渠道 | 安装包 | 说明 |
 | --- | --- | --- |
-| Gitee（推荐国内） | [SeraphineRust-2.0.7-setup-zh.exe](https://gitee.com/wxbns/seraphine-rust/releases/download/v2.0.7/SeraphineRust-2.0.7-setup-zh.exe) | 全中文 Inno Setup 向导，适合首次安装 |
-| Gitee | [v2.0.7 Release](https://gitee.com/wxbns/seraphine-rust/releases/tag/v2.0.7) | 中文包、NSIS、签名与 ARAM 数据 |
-| GitHub | [Seraphine.Rust_2.0.7_x64-setup.exe](https://github.com/Mcloud136/Seraphine-rust/releases/download/v2.0.7/Seraphine.Rust_2.0.7_x64-setup.exe) | NSIS 自动更新包，与更新器下载的是同一个 |
-| GitHub | [v2.0.7 Release](https://github.com/Mcloud136/Seraphine-rust/releases/tag/v2.0.7) | 全部构建产物与源码 |
+| Gitee（推荐国内） | [SeraphineRust-2.1.1-setup-zh.exe](https://gitee.com/wxbns/seraphine-rust/releases/download/v2.1.1/SeraphineRust-2.1.1-setup-zh.exe) | 全中文 Inno Setup 向导，适合首次安装 |
+| Gitee | [v2.1.1 Release](https://gitee.com/wxbns/seraphine-rust/releases/tag/v2.1.1) | 中文包、NSIS、签名与 ARAM 数据 |
+| GitHub | [Seraphine.Rust_2.1.1_x64-setup.exe](https://github.com/Mcloud136/Seraphine-rust/releases/download/v2.1.1/Seraphine.Rust_2.1.1_x64-setup.exe) | NSIS 自动更新包，与更新器下载的是同一个 |
+| GitHub | [v2.1.1 Release](https://github.com/Mcloud136/Seraphine-rust/releases/tag/v2.1.1) | 全部构建产物与源码 |
+| 最新版 | [Releases / latest](https://github.com/Mcloud136/Seraphine-rust/releases/latest) | 始终指向当前最新版本 |
 
-安装前请确认已安装 **Microsoft Edge WebView2 Runtime**（Windows 10/11 通常已自带）。两种安装包统一安装到：
+安装前请确认已安装 **Microsoft Edge WebView2 Runtime**（Windows 10/11 通常已自带；缺失时安装程序会提示）。两种安装包统一安装到：
 
 - `%LOCALAPPDATA%\Seraphine Rust`
 
-2.0.2 的中文安装包曾使用 `%LOCALAPPDATA%\Programs\Seraphine Rust`；升级到 2.0.7 前请先卸载旧中文版一次，安装向导也会检测并提示。用户数据位于 `%LOCALAPPDATA%\Seraphine` 与 `%APPDATA%\Seraphine`；卸载程序不会删除这些数据。
+两种安装包使用同一目录与同一用户数据：建议同一台机器只保留一种安装包，切换时先卸载旧包再装新包。用户数据位于 `%LOCALAPPDATA%\Seraphine` 与 `%APPDATA%\Seraphine`；卸载程序不会删除这些数据。
+
+## 常见问题
+
+**该选 NSIS 还是 Inno 安装包？**
+两者内容相同、都自带主题素材。NSIS 是自动更新通道（更新器下载的就是它）；Inno 提供全中文向导，适合首次安装或从 Gitee 手动下载。
+
+**启动后任务栏闪一下就没窗口？**
+确认没有另一个实例在运行（单实例会把旧窗口唤到前台）；若仍无窗口，查看 `%LOCALAPPDATA%\Seraphine\app\log\seraphine.log` 与启动时弹出的原生提示。缺少 WebView2 Runtime 时安装程序会提示下载。
+
+**OP.GG 显示获取失败？**
+先确认能正常打开 `op.gg`；应用使用系统网络设置，需要代理时请自行开启系统代理或代理程序。2.1.1 已修复锁定默认值导致的参数错误；若仍失败，日志会记录具体参数。
+
+**为什么有两个 msedgewebview2.exe？**
+这是 WebView2（Edge Chromium）的多进程模型，所有主题与界面都在其中渲染，属正常现象。
+
+**卸载会删掉我的设置和缓存吗？**
+不会。卸载只移除程序目录；`%LOCALAPPDATA%\Seraphine` 与 `%APPDATA%\Seraphine` 需要你手动删除。
 
 ## 更新机制
 
 - 更新清单使用固定标签 `updater`，由 Tauri updater 校验 minisign 签名。
-- **2.0.3 及以后**：清单使用固定 raw 地址（Gitee 优先、GitHub 回退），发布时随版本提交原子更新，不会再出现附件删除导致的空窗；清单里的安装包地址指向 Gitee 下载源。
-- **2.0.2**：检查 Gitee 的 `updater` 标签附件，失败回退 GitHub；清单里的安装包同样指向 Gitee。
-- **2.0.0 / 2.0.1**：端点只有 GitHub，首次升级会从 GitHub 获取 2.0.2；升级后改为 Gitee 优先。
+- 清单使用固定 raw 地址（Gitee 优先、GitHub 回退），发布时随版本提交原子更新；清单里的安装包地址指向 Gitee 下载源。
 - 回退发生在清单获取阶段；一旦拿到 Gitee 清单，下载地址就是清单中的 Gitee 安装包。
 - Gitee 原始文件可能缓存 1–5 分钟；发布后短时间内检查更新可能仍读到上一版，稍后重试即可。
 
@@ -106,7 +142,7 @@ GitHub https://github.com/Mcloud136/Seraphine-rust/releases/download/updater/lat
 
 ## 从源码构建
 
-前置条件：Windows 10 1809+ x64、Node.js 22、Rust stable、Visual Studio Build Tools（C++ 桌面开发）、WebView2 Runtime。
+前置条件：Windows 10 1809+ x64、Node.js 22+（CI 使用 26）、Rust stable、Visual Studio Build Tools（C++ 桌面开发）、WebView2 Runtime。
 
 ```bash
 git clone https://github.com/Mcloud136/Seraphine-rust.git
@@ -122,11 +158,11 @@ cd ..
 cargo test --release --workspace
 ```
 
-构建中文 Inno Setup 安装包（需安装 Inno Setup 6.5+ 或 7.x）：
+构建中文 Inno Setup 安装包（需安装 Inno Setup 7.x；CI 固定使用 7.1.1 并校验 SHA-256）：
 
 ```text
 cd ..
-set SERAPHINE_INSTALLER_VERSION=2.0.7
+set SERAPHINE_INSTALLER_VERSION=2.1.1
 "C:\Program Files\Inno Setup 7\ISCC.exe" installer\seraphine-rust.iss
 ```
 
@@ -152,13 +188,13 @@ rust/
   resources/data        ARAM 内置快照与清单
   resources/images      图标回退资源
 installer/              Inno Setup / NSIS 相关资源
-docs/                   升级总结与截图
+docs/                   升级总结与设计文档
 .github/workflows/      Rust 构建、发布与 Gitee 镜像
 ```
 
 ## 安全与合规
 
-- Seraphine 只使用英雄联盟客户端 API（LCU）与公开数据接口；除用户主动使用“锁定游戏设置”会切换客户端配置文件的只读属性外，不修改游戏内容文件、不读取游戏内存。
+- Seraphine 只使用英雄联盟客户端 API（LCU）与公开数据接口；除用户主动使用「锁定游戏设置」会切换客户端配置文件的只读属性外，不修改游戏内容文件、不读取游戏内存。
 - 客户端写操作默认开启，但受允许清单、阶段校验、请求哈希、读回确认与 30 天写守卫约束；失败或结果未知时不会盲目重试。
 - LCU API 的使用仍存在账号风险；本项目不保证不会被处罚，请自行评估并在自己的账号上使用。
 - Seraphine 不是 Riot Games 官方产品，也未获得 Riot Games 认可；Riot Games、League of Legends 及相关资产归 Riot Games, Inc. 所有。
@@ -177,9 +213,10 @@ docs/                   升级总结与截图
 - **Rust 生态**：tokio、serde、reqwest、tokio-tungstenite、sha2、thiserror、minisign-verify 等。
 - **[Intel PresentMon](https://github.com/GameTechDev/PresentMon)**：游戏帧时间 A/B 测量。
 - **[Inno Setup](https://jrsoftware.org/isinfo.php)** 与 NSIS/Tauri bundler：安装包。
+- **主题素材**：B 站作者 Ejitu（Grok 蝙蝠娘贴纸与夜景）、-洛洛i-（Ani 表情包）等同人作品，版权归原作者，仅个人非商业使用。
 - **[GitHub Actions](https://github.com/features/actions)** 与 **[Gitee](https://gitee.com/)**：构建、镜像与分发。
 - 感谢所有通过 issue、日志和实机对局反馈问题的玩家。
 
 ## 许可
 
-本项目使用 [MIT License](LICENSE)。安装包内另附中文用户协议；第三方数据与游戏资源遵循其各自许可与权利归属。
+本项目使用 [MIT License](LICENSE)。安装包内另附中文用户协议；第三方数据、游戏资源与同人素材遵循其各自许可与权利归属。
