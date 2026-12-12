@@ -27,54 +27,8 @@ interface Motif {
   rotate?: number;
 }
 
-const MIKU_NOTES: Motif[] = [
-  { x: 22, y: 96, scale: 1.15, rotate: -12 },
-  { x: 178, y: 168, scale: 1, rotate: 10 },
-  { x: 20, y: 318, scale: 0.9, rotate: 8 },
-  { x: 176, y: 408, scale: 1.2, rotate: -8 },
-  { x: 34, y: 506, scale: 1.3, rotate: -14 },
-  { x: 168, y: 566, scale: 1.1, rotate: 12 },
-  { x: 96, y: 640, scale: 1.4, rotate: -6 },
-];
-
-const MIKU_DIAMONDS: Motif[] = [
-  { x: 150, y: 62, scale: 0.9, rotate: 20 },
-  { x: 46, y: 212, scale: 0.7, rotate: 45 },
-  { x: 186, y: 492, scale: 0.8, rotate: 30 },
-  { x: 64, y: 596, scale: 1, rotate: 15 },
-];
-
-const GWEN_ROSES: Motif[] = [
-  { x: 24, y: 92, scale: 1.1 },
-  { x: 176, y: 150, scale: 0.9 },
-  { x: 18, y: 288, scale: 1 },
-  { x: 180, y: 372, scale: 1.15 },
-  { x: 30, y: 486, scale: 1.3 },
-  { x: 170, y: 548, scale: 1.1 },
-  { x: 92, y: 636, scale: 1.45 },
-];
-
-const GWEN_BOWS: Motif[] = [
-  { x: 148, y: 58, scale: 0.9, rotate: -18 },
-  { x: 52, y: 204, scale: 0.75, rotate: 14 },
-  { x: 188, y: 470, scale: 0.85, rotate: -12 },
-  { x: 62, y: 590, scale: 1, rotate: 20 },
-];
-
-const STAR_SPARKLES: Motif[] = [
-  { x: 26, y: 88, scale: 1.1 },
-  { x: 174, y: 142, scale: 0.85 },
-  { x: 18, y: 268, scale: 0.95 },
-  { x: 182, y: 356, scale: 1.2 },
-  { x: 32, y: 470, scale: 1.35 },
-  { x: 168, y: 538, scale: 1.1 },
-  { x: 94, y: 632, scale: 1.5 },
-  { x: 150, y: 60, scale: 0.7 },
-  { x: 58, y: 596, scale: 0.9 },
-];
-
-/* Grok: a gold eight-point star field with small diamonds, matching the
-   density of the other three skins' motifs. */
+/* Grok: a gold star field with small diamonds, matching the density of the
+   other skin's motifs. */
 const GROK_STARS: Motif[] = [
   { x: 28, y: 86, scale: 1.05 },
   { x: 172, y: 138, scale: 0.8 },
@@ -111,15 +65,6 @@ const BAT_MOONS: Motif[] = [
   { x: 62, y: 594, scale: 0.95, rotate: -10 },
 ];
 
-function Note({ x, y, scale, rotate = 0 }: Motif) {
-  return (
-    <g transform={`translate(${x} ${y}) rotate(${rotate}) scale(${scale})`}>
-      <ellipse cx="0" cy="0" rx="4.4" ry="3.3" transform="rotate(-22)" />
-      <rect x="3.2" y="-14" width="1.9" height="14" />
-      <path d="M5.1-14c3.4.4 5.4 2.4 5.6 5.6-2-.6-3.6-1.6-5.6-3.4z" />
-    </g>
-  );
-}
 
 function Diamond({ x, y, scale, rotate = 0 }: Motif) {
   return (
@@ -130,29 +75,7 @@ function Diamond({ x, y, scale, rotate = 0 }: Motif) {
   );
 }
 
-function Rose({ x, y, scale }: Motif) {
-  return (
-    <g
-      transform={`translate(${x} ${y}) scale(${scale})`}
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.7"
-      strokeLinecap="round"
-    >
-      <circle r="7" />
-      <path d="M-4.2 0a4.2 4.2 0 1 1 8.4 0 2.7 2.7 0 1 1-5.4 0" />
-    </g>
-  );
-}
 
-function Bow({ x, y, scale, rotate = 0 }: Motif) {
-  return (
-    <path
-      transform={`translate(${x} ${y}) rotate(${rotate}) scale(${scale})`}
-      d="M0 0l-9-6v12zM0 0l9-6v12zM-2.200-2.400h4.400v4.800h-4.400z"
-    />
-  );
-}
 
 function Sparkle({ x, y, scale }: Motif) {
   return (
@@ -191,42 +114,7 @@ function SkinMotif({ skin }: { skin: SkinId }) {
       aria-hidden="true"
       focusable="false"
     >
-      {skin === "miku" && (
-        <>
-          <g fill="currentColor">
-            {MIKU_NOTES.map((motif) => (
-              <Note key={`${motif.x}-${motif.y}`} {...motif} />
-            ))}
-          </g>
-          <g fill="currentColor" opacity="0.7">
-            {MIKU_DIAMONDS.map((motif) => (
-              <Diamond key={`${motif.x}-${motif.y}`} {...motif} />
-            ))}
-          </g>
-        </>
-      )}
-      {skin === "gwen" && (
-        <>
-          <g>
-            {GWEN_ROSES.map((motif) => (
-              <Rose key={`${motif.x}-${motif.y}`} {...motif} />
-            ))}
-          </g>
-          <g fill="currentColor" opacity="0.7">
-            {GWEN_BOWS.map((motif) => (
-              <Bow key={`${motif.x}-${motif.y}`} {...motif} />
-            ))}
-          </g>
-        </>
-      )}
-      {skin === "star" && (
-        <g fill="currentColor">
-          {STAR_SPARKLES.map((motif) => (
-            <Sparkle key={`${motif.x}-${motif.y}`} {...motif} />
-          ))}
-        </g>
-      )}
-      {skin === "grok" && (
+                        {skin === "grok" && (
         <>
           <g fill="currentColor">
             {GROK_STARS.map((motif) => (

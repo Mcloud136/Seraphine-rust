@@ -22,9 +22,6 @@ type PropKind =
   | "wrench";
 
 const HAIR: Record<SkinId, HairStyle> = {
-  miku: "twintail",
-  gwen: "bob",
-  star: "wave",
   grok: "twintail",
   bat: "wave",
 };

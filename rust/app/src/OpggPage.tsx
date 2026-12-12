@@ -158,7 +158,9 @@ const useStyles = makeStyles({
   },
   row: {
     display: "grid",
-    gridTemplateColumns: "36px 44px 1fr 70px 70px 70px 60px 56px",
+    // Rank, one hero cell (avatar with the name under it), four metrics and
+    // the build button. The metrics may shrink, so a 520px popup still fits.
+    gridTemplateColumns: "32px 84px repeat(4, minmax(54px, 1fr)) 56px",
     gap: "8px",
     alignItems: "center",
     padding: "6px 10px",
@@ -197,6 +199,37 @@ const useStyles = makeStyles({
     background: tokens.colorNeutralBackground3,
   },
   name: { minWidth: 0 },
+  heroCell: {
+    display: "flex",
+    flexDirection: "column",
+    alignItems: "center",
+    gap: "2px",
+    minWidth: 0,
+  },
+  heroAvatar: { position: "relative", width: "40px", height: "40px" },
+  tierBadge: {
+    position: "absolute",
+    right: "-4px",
+    bottom: "-4px",
+    minWidth: "16px",
+    height: "16px",
+    paddingInline: "3px",
+    borderRadius: "8px",
+    background: tokens.colorBrandBackground,
+    color: tokens.colorNeutralForegroundOnBrand,
+    fontSize: "10px",
+    lineHeight: "16px",
+    textAlign: "center",
+  },
+  heroName: {
+    maxWidth: "100%",
+    fontSize: "12px",
+    lineHeight: "1.1",
+    textAlign: "center",
+    whiteSpace: "nowrap",
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+  },
   numeric: { textAlign: "right", fontVariantNumeric: "tabular-nums" },
   muted: { color: tokens.colorNeutralForeground3 },
   empty: {
@@ -737,8 +770,7 @@ export default function OpggPage({
         <div className={styles.table}>
           <div className={`${styles.row} ${styles.head}`}>
             <span>#</span>
-            <span />
-            <span>英雄</span>
+            <span style={{ textAlign: "center" }}>英雄</span>
             <span className={styles.numeric}>胜率</span>
             <span className={styles.numeric}>选取率</span>
             <span className={styles.numeric}>Ban率</span>
@@ -752,21 +784,24 @@ export default function OpggPage({
               onClick={() => void openBuild(entry)}
             >
               <Caption1>{String(entry.rank ?? index + 1)}</Caption1>
-              <AssetImage
-                path={
-                  entry.championId
-                    ? `/lol-game-data/assets/v1/champion-icons/${entry.championId}.png`
-                    : undefined
-                }
-                size={40}
-              />
-              <div className={styles.name}>
-                <Text weight="semibold">{championLabel(entry.name)}</Text>
-                {entry.tier && (
-                  <Badge appearance="tint" color="brand" style={{ marginLeft: 8 }}>
-                    {tierText(entry.tier)}
-                  </Badge>
-                )}
+              <div className={styles.heroCell}>
+                <div className={styles.heroAvatar}>
+                  <AssetImage
+                    path={
+                      entry.championId
+                        ? `/lol-game-data/assets/v1/champion-icons/${entry.championId}.png`
+                        : undefined
+                    }
+                    size={40}
+                    radius={8}
+                  />
+                  {entry.tier && (
+                    <span className={styles.tierBadge}>{tierText(entry.tier)}</span>
+                  )}
+                </div>
+                <span className={styles.heroName} title={championLabel(entry.name)}>
+                  {championLabel(entry.name)}
+                </span>
               </div>
               <span className={styles.numeric}>{percentText(entry.winRate)}</span>
               <span className={styles.numeric}>

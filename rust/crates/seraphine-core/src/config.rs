@@ -434,9 +434,11 @@ pub fn apply_runtime_locks(config: &mut AppConfig) {
     config.functions.career_games_number = 20;
     config.functions.queue_filter.clear();
     config.functions.show_tier_in_game_info = true;
-    config.functions.opgg_region = "all".to_string();
-    config.functions.opgg_tier = "all".to_string();
-    config.functions.opgg_position = "all".to_string();
+    // The OP.GG request path validates these against its allowlists, so the
+    // locked defaults must be real values: "all" is only a tier.
+    config.functions.opgg_region = default_opgg_region();
+    config.functions.opgg_tier = default_opgg_tier();
+    config.functions.opgg_position = default_opgg_position();
 }
 
 impl ConfigStore {
@@ -1114,6 +1116,19 @@ mod tests {
         assert_eq!(snapshot.schema_version, SCHEMA_VERSION);
         assert_eq!(snapshot.personalization.animation_mode, "system");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn runtime_locks_keep_opgg_parameters_valid() {
+        let mut config = AppConfig::default();
+        // A stored configuration from an older build may hold anything.
+        config.functions.opgg_region = "all".into();
+        config.functions.opgg_tier = "../../etc".into();
+        config.functions.opgg_position = "".into();
+        apply_runtime_locks(&mut config);
+        assert!(crate::opgg::REGIONS.contains(&config.functions.opgg_region.as_str()));
+        assert!(crate::opgg::TIERS.contains(&config.functions.opgg_tier.as_str()));
+        assert!(crate::opgg::POSITIONS.contains(&config.functions.opgg_position.as_str()));
     }
 
     #[test]

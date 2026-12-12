@@ -284,7 +284,9 @@ fn validate(region: &str, mode: &str, tier: &str, position: &str) -> Result<(), 
         || !TIERS.contains(&tier)
         || !POSITIONS.contains(&position)
     {
-        return Err(CoreError::InvalidParams("invalid OP.GG parameters".into()));
+        return Err(CoreError::InvalidParams(format!(
+            "invalid OP.GG parameters (region={region:?}, mode={mode:?}, tier={tier:?}, position={position:?})"
+        )));
     }
     Ok(())
 }

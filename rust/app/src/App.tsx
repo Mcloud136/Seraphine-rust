@@ -348,9 +348,9 @@ const NAV_ITEMS: {
   { value: "home", label: "首页", icon: <HomeRegular /> },
   { value: "search", label: "搜索信息", icon: <SearchRegular /> },
   { value: "gameinfo", label: "对局信息", icon: <GamesRegular /> },
-  { value: "functions", label: "游戏功能", icon: <OptionsRegular /> },
-  { value: "opgg", label: "OP.GG", icon: <TrophyRegular /> },
   { value: "tft", label: "云顶之弈", icon: <PuzzlePieceRegular /> },
+  { value: "opgg", label: "OP.GG", icon: <TrophyRegular /> },
+  { value: "functions", label: "游戏功能", icon: <OptionsRegular /> },
   { value: "auxiliary", label: "辅助工具", icon: <WrenchRegular /> },
   { value: "settings", label: "设置", icon: <SettingsRegular /> },
 ];

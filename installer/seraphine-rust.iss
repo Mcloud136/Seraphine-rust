@@ -60,6 +60,14 @@ Name: "chinesesimplified"; MessagesFile: "ChineseSimplified.isl"
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: checkedonce
 
+[InstallDelete]
+; Inno never removes files a newer build no longer ships. The artwork moved to
+; WebP, so drop the previous theme-assets payload before copying the new one.
+Type: filesandordirs; Name: "{app}\theme-assets"
+; The legacy NSIS uninstaller removes its registry row but may leave its own
+; executable behind; it is never needed once the Inno uninstaller exists.
+Type: files; Name: "{app}\uninstall.exe"
+
 [Files]
 Source: "{#SourceExe}"; DestDir: "{app}"; DestName: "{#AppExe}"; Flags: ignoreversion
 Source: "ChineseSimplified-LICENSE.txt"; DestDir: "{app}\ThirdPartyLicenses"; Flags: ignoreversion
@@ -92,6 +100,33 @@ begin
   Result :=
     FileExists(LegacyDir + '\unins000.exe') or
     FileExists(LegacyDir + '\{#AppExe}');
+end;
+
+/// The Inno package replaces the NSIS build in the same directory, but NSIS
+/// keeps its own "Apps & features" row. Run its uninstaller silently first so
+/// exactly one Seraphine Rust entry remains. Best effort: a failure is logged
+/// and the install continues.
+function RemovePreviousNsisInstall: Boolean;
+var
+  Uninstaller: String;
+  ResultCode: Integer;
+begin
+  Result := True;
+  Uninstaller := ExpandConstant('{app}\uninstall.exe');
+  if not FileExists(Uninstaller) then
+    Exit;
+  if not Exec(Uninstaller, '/S _?=' + ExpandConstant('{tmp}'), '', SW_HIDE,
+    ewWaitUntilTerminated, ResultCode) then
+    Result := False
+  else if ResultCode <> 0 then
+    Result := False;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssInstall then
+    if not RemovePreviousNsisInstall() then
+      Log('legacy NSIS uninstaller did not complete; continuing');
 end;
 
 function InitializeSetup: Boolean;

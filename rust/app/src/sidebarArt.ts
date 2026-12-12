@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { createAssetCache } from "./assetCache";
 import type { SkinId } from "./theme";
 
@@ -7,9 +7,9 @@ export const SIDEBAR_NAV_IDS = [
   "home",
   "search",
   "gameinfo",
-  "functions",
-  "opgg",
   "tft",
+  "opgg",
+  "functions",
   "auxiliary",
   "settings",
 ] as const;
@@ -138,7 +138,10 @@ export function resolveSlots(index: SidebarAssetIndex | null): SidebarSlots {
 }
 
 const cache = createAssetCache({
-  fetchAsset: (rel) => invoke<string>("sidebar_asset", { rel }),
+  // The asset protocol streams the file to the webview; the command only
+  // validates and canonicalises the path, with the same rules as before.
+  fetchAsset: async (rel) =>
+    convertFileSrc(await invoke<string>("sidebar_asset_path", { rel })),
   // Artwork is local; a miss must not be retried aggressively.
   retryDelays: [0],
   failureTtlMs: 30_000,

@@ -512,11 +512,10 @@ fn skin_window_color(config: &AppConfig) -> Option<tauri::window::Color> {
         return None;
     }
     let (r, g, b) = match config.theme.skin.to_ascii_lowercase().as_str() {
-        "gwen" => (0xFD, 0xED, 0xF2),
-        "star" => (0xF4, 0xF0, 0xFF),
         "grok" => (0xF6, 0xF2, 0xEA),
         "bat" => (0x14, 0x11, 0x1F),
-        _ => (0xED, 0xFB, 0xF8),
+        // An unknown value falls back to the default skin.
+        _ => (0xF6, 0xF2, 0xEA),
     };
     Some(tauri::window::Color(r, g, b, 0xFF))
 }
@@ -528,13 +527,13 @@ fn skin_window_color(config: &AppConfig) -> Option<tauri::window::Color> {
 /// `try_read` and silently yields `None` while a writer holds the lock, which
 /// would leave the window white for the whole cold start.
 ///
-/// A configuration that could not be read falls back to the default miku
+/// A configuration that could not be read falls back to the default grok
 /// canvas colour — a window that cannot know its skin must still not start
 /// white. `skin == "none"` still returns `None`, keeping the transparent path.
 fn startup_window_color(config: Option<&AppConfig>) -> Option<tauri::window::Color> {
     match config {
         Some(config) => skin_window_color(config),
-        None => Some(tauri::window::Color(0xED, 0xFB, 0xF8, 0xFF)),
+        None => Some(tauri::window::Color(0xF6, 0xF2, 0xEA, 0xFF)),
     }
 }
 
@@ -542,9 +541,10 @@ fn startup_window_color(config: Option<&AppConfig>) -> Option<tauri::window::Col
 /// cache does not have it yet.
 ///
 /// A fresh install has no cache, so without this the sidebar and the home page
-/// would fall back to the procedural placeholder. Existing files are never
-/// overwritten, so a machine that already has a cache keeps it byte for byte,
-/// and running it again is a no-op. The caller must only invoke this while
+/// would fall back to the procedural placeholder. A file already in the cache
+/// is replaced when the bundled copy differs in size or is newer, so an upgrade
+/// ships its re-encoded artwork without a manual cache wipe; identical files
+/// are left alone and running it again is a no-op. The caller must only invoke this while
 /// 「主题立绘」 is on: a disabled theme must not touch the resource directory.
 ///
 /// Every step is best effort: a missing resource directory, a read-only target,
@@ -571,10 +571,12 @@ fn seed_theme_assets(app: &tauri::AppHandle, state_root: &std::path::Path) {
     let target = state_root.join("theme-assets");
     let mut report = SeedReport::default();
     copy_missing(&source, &target, &mut report);
+    prune_stale(&source, &target, &mut report);
     startup_log(format!(
-        "artwork seeding: {} copied, {} already present, {} failed{}",
+        "artwork seeding: {} copied, {} present, {} pruned, {} failed{}",
         report.copied,
         report.skipped,
+        report.pruned,
         report.failed,
         if report.first_error.is_empty() {
             String::new()
@@ -588,8 +590,65 @@ fn seed_theme_assets(app: &tauri::AppHandle, state_root: &std::path::Path) {
 struct SeedReport {
     copied: usize,
     skipped: usize,
+    pruned: usize,
     failed: usize,
     first_error: String,
+}
+
+/// Removes cached files the bundle no longer ships, so an upgrade that drops a
+/// skin or re-encodes the artwork does not keep the superseded payload around.
+///
+/// Guarded: nothing is removed unless the bundle carries at least one curated
+/// skin, because an incomplete bundle (a checkout with only `.gitkeep`) must
+/// never wipe the artwork a user already has.
+fn prune_stale(
+    bundle: &std::path::Path,
+    cache: &std::path::Path,
+    report: &mut SeedReport,
+) {
+    let has_skin = std::fs::read_dir(bundle.join("skins"))
+        .map(|entries| {
+            entries
+                .flatten()
+                .any(|entry| entry.path().join("manifest.json").is_file())
+        })
+        .unwrap_or(false);
+    if !has_skin {
+        return;
+    }
+    prune_walk(bundle, cache, cache, report);
+}
+
+fn prune_walk(
+    bundle: &std::path::Path,
+    cache: &std::path::Path,
+    dir: &std::path::Path,
+    report: &mut SeedReport,
+) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        // `symlink_metadata` never follows a link, so a planted symlink is
+        // treated as a plain entry and the file is unlinked, not its target.
+        let Ok(kind) = std::fs::symlink_metadata(entry.path()).map(|meta| meta.file_type())
+        else {
+            continue;
+        };
+        let path = entry.path();
+        let Ok(rel) = path.strip_prefix(cache) else {
+            continue;
+        };
+        let bundled = bundle.join(rel);
+        if kind.is_dir() {
+            prune_walk(bundle, cache, &path, report);
+            if !bundled.exists() && std::fs::remove_dir(&path).is_ok() {
+                report.pruned += 1;
+            }
+        } else if kind.is_file() && !bundled.exists() && std::fs::remove_file(&path).is_ok() {
+            report.pruned += 1;
+        }
+    }
 }
 
 fn copy_missing(source: &std::path::Path, target: &std::path::Path, report: &mut SeedReport) {
@@ -613,9 +672,24 @@ fn copy_missing(source: &std::path::Path, target: &std::path::Path, report: &mut
         if kind.is_dir() {
             copy_missing(&entry.path(), &destination, report);
         } else if kind.is_file() {
-            if destination.exists() {
-                report.skipped += 1;
-                continue;
+            let source_meta = std::fs::metadata(entry.path()).ok();
+            if let Ok(existing) = std::fs::metadata(&destination) {
+                let same_size = source_meta
+                    .as_ref()
+                    .map(|meta| meta.len() == existing.len())
+                    .unwrap_or(false);
+                let not_older = match (
+                    existing.modified(),
+                    source_meta.as_ref().and_then(|meta| meta.modified().ok()),
+                ) {
+                    (Ok(cached), Some(bundled)) => cached >= bundled,
+                    // Without comparable timestamps keep the cached copy.
+                    _ => true,
+                };
+                if same_size && not_older {
+                    report.skipped += 1;
+                    continue;
+                }
             }
             if let Some(parent) = destination.parent() {
                 if let Err(error) = std::fs::create_dir_all(parent) {
@@ -664,8 +738,12 @@ fn show_opgg_window(app: &tauri::AppHandle, always_on_top: bool) {
     let mut builder =
         tauri::WebviewWindowBuilder::new(app, "opgg", tauri::WebviewUrl::App("index.html".into()))
             .title("Seraphine · OP.GG")
-            .inner_size(520.0, 760.0)
+            .inner_size(560.0, 800.0)
             .min_inner_size(360.0, 480.0)
+            // Frameless like the main window: the popup paints its own 36px
+            // drag strip, so the native titlebar does not break the skin.
+            .decorations(false)
+            .shadow(true)
             .always_on_top(always_on_top);
     if let Some(color) = color {
         builder = builder.background_color(color);
@@ -895,9 +973,9 @@ const SIDEBAR_NAV_IDS: [&str; 8] = [
     "home",
     "search",
     "gameinfo",
-    "functions",
-    "opgg",
     "tft",
+    "opgg",
+    "functions",
     "auxiliary",
     "settings",
 ];
@@ -1334,6 +1412,22 @@ fn sidebar_asset_index(skin: &str, root: &std::path::Path) -> SidebarAssetIndex 
     }
 
     index
+}
+
+#[tauri::command]
+async fn sidebar_asset_path(rel: String, state: State<'_, AppState>) -> Result<String, String> {
+    if !is_safe_relative_path(&rel) {
+        return Err("invalid sidebar asset path".into());
+    }
+    let root = state.paths.state.join("theme-assets");
+    let canonical_root =
+        std::fs::canonicalize(&root).map_err(|_| "sidebar asset cache is missing".to_string())?;
+    let canonical_path = std::fs::canonicalize(root.join(&rel))
+        .map_err(|_| "sidebar asset not cached".to_string())?;
+    if !canonical_path.starts_with(&canonical_root) {
+        return Err("sidebar asset path escapes the cache".to_string());
+    }
+    Ok(canonical_path.to_string_lossy().into_owned())
 }
 
 #[tauri::command]
@@ -2180,7 +2274,8 @@ fn main() {
             asset,
             theme_asset,
             sidebar_assets,
-            sidebar_asset
+            sidebar_asset,
+            sidebar_asset_path
         ])
         .setup(move |app| {
             // The main window is created here instead of by Tauri from the
@@ -2664,6 +2759,47 @@ mod sidebar_tests {
         std::fs::write(path, b"x").expect("file");
     }
 
+    #[test]
+    fn seeding_prunes_files_the_bundle_no_longer_ships() {
+        let bundle = temp_root("seed-bundle");
+        let cache = temp_root("seed-cache");
+        write(&bundle, "skins/grok/manifest.json");
+        write(&bundle, "skins/grok/follower-idle.webp");
+        write(&cache, "skins/grok/manifest.json");
+        write(&cache, "skins/grok/follower-idle.png");
+        write(&cache, "skins/miku/manifest.json");
+        write(&cache, "candidates/gwen/a.png");
+        write(&cache, "gwen-hero.jpg");
+
+        let mut report = SeedReport::default();
+        prune_stale(&bundle, &cache, &mut report);
+
+        assert!(!cache.join("skins/grok/follower-idle.png").exists());
+        assert!(!cache.join("skins/miku").exists());
+        assert!(!cache.join("candidates").exists());
+        assert!(!cache.join("gwen-hero.jpg").exists());
+        assert!(cache.join("skins/grok/manifest.json").is_file());
+        assert!(report.pruned >= 6, "pruned {}", report.pruned);
+        let _ = std::fs::remove_dir_all(&bundle);
+        let _ = std::fs::remove_dir_all(&cache);
+    }
+
+    #[test]
+    fn seeding_keeps_the_cache_when_the_bundle_is_incomplete() {
+        let bundle = temp_root("seed-incomplete");
+        let cache = temp_root("seed-keep");
+        write(&bundle, ".gitkeep");
+        write(&cache, "skins/grok/follower-idle.webp");
+
+        let mut report = SeedReport::default();
+        prune_stale(&bundle, &cache, &mut report);
+
+        assert!(cache.join("skins/grok/follower-idle.webp").is_file());
+        assert_eq!(report.pruned, 0);
+        let _ = std::fs::remove_dir_all(&bundle);
+        let _ = std::fs::remove_dir_all(&cache);
+    }
+
     fn slot<'a>(index: &'a SidebarAssetIndex, id: &str) -> &'a SidebarNavSlot {
         index.nav.get(id).expect("slot")
     }
@@ -3111,18 +3247,25 @@ mod window_config_tests {
     /// a writer holds the lock.
     #[test]
     fn startup_colour_never_leaves_the_window_white() {
-        // No configuration at all: the default miku canvas colour.
+        // No configuration at all: the default grok canvas colour.
         assert_eq!(
             startup_window_color(None),
-            Some(tauri::window::Color(0xED, 0xFB, 0xF8, 0xFF))
+            Some(tauri::window::Color(0xF6, 0xF2, 0xEA, 0xFF))
         );
 
         // A known skin keeps its own colour …
         let mut config = AppConfig::default();
-        config.theme.skin = "star".into();
+        config.theme.skin = "bat".into();
         assert_eq!(
             startup_window_color(Some(&config)),
-            Some(tauri::window::Color(0xF4, 0xF0, 0xFF, 0xFF))
+            Some(tauri::window::Color(0x14, 0x11, 0x1F, 0xFF))
+        );
+
+        // … and an unknown value falls back to the default skin.
+        config.theme.skin = "miku".into();
+        assert_eq!(
+            startup_window_color(Some(&config)),
+            Some(tauri::window::Color(0xF6, 0xF2, 0xEA, 0xFF))
         );
 
         // … and "none" still leaves the transparent path alone.

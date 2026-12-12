@@ -34,14 +34,14 @@ describe("resolveSkin", () => {
     expect(resolveSkin(null)).toBe(DEFAULT_SKIN);
   });
 
-  it("accepts the known skins and rejects unknown values", () => {
-    expect(resolveSkin(config({ skin: "gwen" }))).toBe("gwen");
-    expect(resolveSkin(config({ skin: "star" }))).toBe("star");
+  it("accepts the two shipped skins and migrates removed ones", () => {
     expect(resolveSkin(config({ skin: "grok" }))).toBe("grok");
     expect(resolveSkin(config({ skin: "bat" }))).toBe("bat");
-    expect(resolveSkin(config({ skin: "miku" }))).toBe("miku");
+    // miku / gwen / star were removed; their configurations fall back.
+    expect(resolveSkin(config({ skin: "miku" }))).toBe(DEFAULT_SKIN);
+    expect(resolveSkin(config({ skin: "gwen" }))).toBe(DEFAULT_SKIN);
     expect(resolveSkin(config({ skin: "unknown" }))).toBe(DEFAULT_SKIN);
-    expect(Object.keys(SKINS)).toHaveLength(5);
+    expect(Object.keys(SKINS)).toHaveLength(2);
   });
 
   it("registers a brand colour for every skin", () => {
@@ -74,11 +74,11 @@ describe("skin application helpers", () => {
     };
     globals.document = { documentElement: element };
     try {
-      applySkin("gwen");
-      expect(element.dataset.skin).toBe("gwen");
-      expect(cachedSkin()).toBe("gwen");
-      applySkin("star");
-      expect(cachedSkin()).toBe("star");
+      applySkin("grok");
+      expect(element.dataset.skin).toBe("grok");
+      expect(cachedSkin()).toBe("grok");
+      applySkin("bat");
+      expect(cachedSkin()).toBe("bat");
       store.clear();
       expect(cachedSkin()).toBe(DEFAULT_SKIN);
     } finally {
@@ -106,8 +106,8 @@ describe("skin application helpers", () => {
   });
 
   it("never renders dark while a skin is active", () => {
-    expect(usesDarkMode(config({ themeMode: "Dark", skin: "miku" }))).toBe(false);
-    expect(usesDarkMode(config({ themeMode: "Dark", skin: "gwen" }))).toBe(false);
+    expect(usesDarkMode(config({ themeMode: "Dark", skin: "grok" }))).toBe(false);
+    expect(usesDarkMode(config({ themeMode: "Dark", skin: "bat" }))).toBe(false);
   });
 });
 

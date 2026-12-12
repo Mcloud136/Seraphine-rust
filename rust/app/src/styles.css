@@ -19,62 +19,9 @@ body {
 /* ---------------------------------------------------------------------------
  * Theme skins (design.md §3 / tokens.json). Components must reference the
  * semantic variables below — never the primitive palette directly.
- * The default skin is miku; other skins only override what differs.
+ * The default skin is grok; the other skin only overrides what differs.
  * ------------------------------------------------------------------------- */
-:root,
-:root[data-skin="miku"] {
-  --s-bg-canvas: #edfbf8;
-  --s-bg-surface: #ffffff;
-  --s-bg-surface-soft: #f4fffc;
-  --s-bg-titlebar: linear-gradient(90deg, #39c5bb, #5fe0d2);
-  --s-text-primary: #0e3b3a;
-  --s-text-secondary: #2e5b57;
-  --s-text-muted: #4f7a75;
-  --s-text-on-titlebar: #08312f;
-  --s-accent: #39c5bb;
-  --s-accent-deep: #14746c;
-  --s-accent-soft: #8ff0e6;
-  --s-accent-2: #ff6fae;
-  --s-accent-2-ink: #b02a6a;
-  --s-border: #cfede9;
-  --s-border-strong: #a9ded7;
-  --s-focus-ring: #14746c;
-  --s-state-success-bg: #d9f8f2;
-  --s-state-success-text: #0b5a53;
-  --s-state-danger-bg: #fce4ea;
-  --s-state-danger-text: #8e1f3b;
-  --s-progress-track: #e5f8f5;
-  --s-progress-fill: linear-gradient(90deg, #39c5bb, #8ff0e6);
-  --s-bg-placeholder: #e5f8f5;
-  --s-shadow-card: 0 10px 24px rgba(20, 116, 108, 0.08);
-  --c-card-radius: 16px;
-  --c-control-radius: 10px;
-  --c-nav-item-active-bg: linear-gradient(120deg, rgba(57, 197, 187, 0.28), rgba(143, 240, 230, 0.36));
-  --c-nav-item-active-text: #08312f;
-
-  /* Sidebar deep customisation: chibi figures + rail backdrop. */
-  --s-chibi-hair: #39c5bb;
-  --s-chibi-hair-2: #7fdcd3;
-  --s-chibi-skin: #fff1e6;
-  --s-chibi-outfit: #14746c;
-  --s-chibi-outfit-alt: #2e8e88;
-  --s-chibi-outfit-2: #e9fbf8;
-  --s-chibi-accent: #ff6fae;
-  --s-chibi-ink: #0e3b3a;
-  --s-chibi-shadow: drop-shadow(0 1px 1.5px rgba(11, 74, 70, 0.42));
-  --s-sidebar-bg: linear-gradient(180deg, #f1fdfa 0%, #e2f8f3 46%, #cdeee8 100%);
-  --s-sidebar-texture: radial-gradient(circle at 1.5px 1.5px, rgba(20, 116, 108, 0.16) 1.4px, transparent 0);
-  --s-sidebar-texture-size: 16px 16px;
-  --s-sidebar-silhouette: #14746c;
-  --s-sidebar-silhouette-opacity: 0.18;
-  --s-sidebar-motif: #14746c;
-  --s-sidebar-motif-opacity: 0.2;
-  --s-sidebar-footer: rgba(255, 255, 255, 0.88);
-  --s-sidebar-scrim: linear-gradient(180deg, rgba(255, 255, 255, 0.74), rgba(255, 255, 255, 0.46));
-  --s-sidebar-glow: rgba(57, 197, 187, 0.55);
-  /* Readability scrim over the home card's blurred ambience. */
-  --s-home-scrim: linear-gradient(90deg, rgba(255, 255, 255, 0.9) 0%, rgba(255, 255, 255, 0.78) 52%, rgba(255, 255, 255, 0.62) 100%);
-
+:root {
   /* Shared interaction tokens: every skin inherits these from :root. */
   --s-ease-out: cubic-bezier(0.2, 0, 0, 1);
   --s-ease-spring: cubic-bezier(0.34, 1.28, 0.64, 1);
@@ -82,133 +29,9 @@ body {
   --s-control-active: rgba(0, 0, 0, 0.14);
   --s-chibi-eye: #ffffff;
   --s-dialog-scrim: rgba(0, 0, 0, 0.28);
-  /* TFT unit tier borders; each skin overrides these. */
-  --s-tier-1: #6b8f8a;
-  --s-tier-2: #14746c;
-  --s-tier-3: #2f6f9e;
-  --s-tier-4: #7b4fa8;
-  --s-surface-glass: rgba(255, 255, 255, 0.82);
-  --s-window-bg-scrim: linear-gradient(180deg, rgba(237, 251, 248, 0.78), rgba(237, 251, 248, 0.55));
-  --s-nav-hover: rgba(0, 0, 0, 0.045);
 }
 
-:root[data-skin="gwen"] {
-  --s-bg-canvas: #fdedf2;
-  --s-bg-surface: #fffafb;
-  --s-bg-surface-soft: #fff4f7;
-  --s-bg-titlebar: #a8446a;
-  --s-text-primary: #43202b;
-  --s-text-secondary: #6b3a48;
-  --s-text-muted: #8a5666;
-  --s-text-on-titlebar: #fff5f8;
-  --s-accent: #e8829f;
-  --s-accent-deep: #a8446a;
-  --s-accent-soft: #f9d6e0;
-  --s-accent-2: #f2a7b8;
-  --s-accent-2-ink: #a8446a;
-  --s-border: #f2cfd9;
-  --s-border-strong: #e7b3c2;
-  --s-focus-ring: #a8446a;
-  --s-state-success-bg: #e2f3e9;
-  --s-state-success-text: #1f6247;
-  --s-state-danger-bg: #fbe2e7;
-  --s-state-danger-text: #8e1f3b;
-  --s-progress-track: #fbe3ea;
-  --s-progress-fill: linear-gradient(90deg, #e8829f, #f9d6e0);
-  --s-bg-placeholder: #fbe3ea;
-  --s-shadow-card: 0 10px 24px rgba(168, 68, 106, 0.1);
-  --c-card-radius: 16px;
-  --c-control-radius: 10px;
-  --c-nav-item-active-bg: #f9d6e0;
-  --c-nav-item-active-text: #6b2f45;
 
-  --s-chibi-hair: #5aa9e6;
-  --s-chibi-hair-2: #8fc4f0;
-  --s-chibi-skin: #fff3ec;
-  --s-chibi-outfit: #e8829f;
-  --s-chibi-outfit-alt: #f2a7b8;
-  --s-chibi-outfit-2: #fff4f7;
-  --s-chibi-accent: #f2a7b8;
-  --s-chibi-ink: #43202b;
-  --s-chibi-shadow: drop-shadow(0 1px 1.5px rgba(90, 46, 62, 0.42));
-  --s-sidebar-bg: linear-gradient(180deg, #fff7fa 0%, #fdedf2 46%, #f9dce5 100%);
-  --s-sidebar-texture: repeating-linear-gradient(135deg, rgba(168, 68, 106, 0.07) 0 2px, transparent 2px 12px);
-  --s-sidebar-texture-size: auto;
-  --s-sidebar-silhouette: #a8446a;
-  --s-sidebar-silhouette-opacity: 0.17;
-  --s-sidebar-motif: #e8829f;
-  --s-sidebar-motif-opacity: 0.22;
-  --s-sidebar-footer: rgba(255, 250, 251, 0.9);
-  --s-sidebar-scrim: linear-gradient(180deg, rgba(255, 250, 251, 0.76), rgba(255, 250, 251, 0.48));
-  --s-sidebar-glow: rgba(232, 130, 159, 0.5);
-  --s-home-scrim: linear-gradient(90deg, rgba(255, 250, 251, 0.9) 0%, rgba(255, 250, 251, 0.78) 52%, rgba(255, 250, 251, 0.62) 100%);
-  --s-tier-1: #8a5666;
-  --s-tier-2: #2e7d5b;
-  --s-tier-3: #4a7fb5;
-  --s-tier-4: #a8446a;
-  --s-surface-glass: rgba(255, 250, 251, 0.82);
-  --s-window-bg-scrim: linear-gradient(180deg, rgba(253, 237, 242, 0.78), rgba(253, 237, 242, 0.55));
-  --s-nav-hover: rgba(0, 0, 0, 0.045);
-}
-
-:root[data-skin="star"] {
-  --s-bg-canvas: #f4f0ff;
-  --s-bg-surface: #ffffff;
-  --s-bg-surface-soft: #faf8ff;
-  --s-bg-titlebar: #2b1d4e;
-  --s-text-primary: #2b1d4e;
-  --s-text-secondary: #4a3a72;
-  --s-text-muted: #6a5c8e;
-  --s-text-on-titlebar: #f6f2ff;
-  --s-accent: #e85d9e;
-  --s-accent-deep: #b02a6a;
-  --s-accent-soft: #ffd9ea;
-  --s-accent-2: #ffd166;
-  --s-accent-2-ink: #8a6420;
-  --s-border: #e4dcf8;
-  --s-border-strong: #cfc2ec;
-  --s-focus-ring: #5b3fb0;
-  --s-state-success-bg: #e2f4ec;
-  --s-state-success-text: #17604c;
-  --s-state-danger-bg: #fbe2ec;
-  --s-state-danger-text: #8e1f4b;
-  --s-progress-track: #f0e9fb;
-  --s-progress-fill: linear-gradient(90deg, #e85d9e, #ffb3d2);
-  --s-bg-placeholder: #f0e9fb;
-  --s-shadow-card: 0 10px 24px rgba(75, 50, 130, 0.09);
-  --c-card-radius: 16px;
-  --c-control-radius: 10px;
-  --c-nav-item-active-bg: #e85d9e;
-  --c-nav-item-active-text: #120616;
-
-  --s-chibi-hair: #f08bb8;
-  --s-chibi-hair-2: #c79bf2;
-  --s-chibi-skin: #fff3ec;
-  --s-chibi-outfit: #e85d9e;
-  --s-chibi-outfit-alt: #7b5cd6;
-  --s-chibi-outfit-2: #ffd166;
-  --s-chibi-accent: #ffd166;
-  --s-chibi-ink: #2b1d4e;
-  --s-chibi-shadow: drop-shadow(0 1px 1.5px rgba(60, 34, 110, 0.42));
-  --s-sidebar-bg: linear-gradient(180deg, #faf7ff 0%, #ede4ff 46%, #dfd0fb 100%);
-  --s-sidebar-texture: radial-gradient(circle at 1.5px 1.5px, rgba(91, 63, 176, 0.18) 1.4px, transparent 0);
-  --s-sidebar-texture-size: 18px 18px;
-  --s-sidebar-silhouette: #5b3fb0;
-  --s-sidebar-silhouette-opacity: 0.17;
-  --s-sidebar-motif: #b02a6a;
-  --s-sidebar-motif-opacity: 0.24;
-  --s-sidebar-footer: rgba(255, 255, 255, 0.9);
-  --s-sidebar-scrim: linear-gradient(180deg, rgba(255, 255, 255, 0.76), rgba(255, 255, 255, 0.48));
-  --s-sidebar-glow: rgba(232, 93, 158, 0.5);
-  --s-home-scrim: linear-gradient(90deg, rgba(255, 255, 255, 0.9) 0%, rgba(255, 255, 255, 0.78) 52%, rgba(255, 255, 255, 0.62) 100%);
-  --s-tier-1: #6a5c8e;
-  --s-tier-2: #1e7a63;
-  --s-tier-3: #5b3fb0;
-  --s-tier-4: #b02a6a;
-  --s-surface-glass: rgba(250, 248, 255, 0.82);
-  --s-window-bg-scrim: linear-gradient(180deg, rgba(244, 240, 255, 0.78), rgba(244, 240, 255, 0.55));
-  --s-nav-hover: rgba(0, 0, 0, 0.045);
-}
 
 /* Grok (B line): blonde gothic twin-tails with gold trim. Charcoal titlebar,
    warm ivory canvas, gold decoration; every text pairing stays >= 4.5:1. */
@@ -433,7 +256,7 @@ body {
 .sidebarBgNavArt.isPhoto {
   filter: none;
   transform: none;
-  opacity: 0.55;
+  opacity: 0.65;
 }
 
 .sidebarBgScrim {
@@ -614,6 +437,14 @@ body {
    growing from moving the scrollbar in and out. */
 .sidebarInner {
   scrollbar-gutter: stable;
+  /* The follower character and its glow are portaled into this scroller and
+     moved with translate3d. While the rail collapses, the glow's -6px bleed and
+     the follower's transient x can pass the 64px rail for a few frames; with
+     only `overflow-y: auto` the browser then grows a horizontal scrollbar — the
+     tiny draggable thumb that showed up at the bottom of the rail during the
+     animation. Clipping on this axis uses the padding box, exactly where the
+     shell already clips, so the artwork is unaffected. */
+  overflow-x: hidden;
 }
 
 /* --- The selected row grows for real --------------------------------------
@@ -1003,6 +834,56 @@ body {
   }
 }
 
+/* OP.GG popup: the same frameless shell as the main window — its own 36px
+   drag strip, skin colours and the themed background image behind the page. */
+.opggRoot {
+  position: relative;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--s-bg-canvas);
+}
+
+.opggTitlebar {
+  position: relative;
+  z-index: 2;
+  flex: 0 0 36px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 4px 0 12px;
+  color: var(--s-text-primary);
+  user-select: none;
+}
+
+.opggBrand {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+}
+
+.opggBrand span {
+  font-weight: 500;
+  opacity: 0.65;
+}
+
+.opggTitlebarButtons {
+  display: flex;
+  gap: 2px;
+}
+
+.opggContent {
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 16px 16px;
+  box-sizing: border-box;
+}
+
 /* F-E: Fluent derives the dialog scrim from `--colorBackgroundOverlay`, which
    the custom light themes render as transparent. Pin one fixed 28% black so the
    layer above the page is unmistakable in every skin. */
@@ -1030,7 +911,9 @@ body {
   height: 100%;
   object-fit: cover;
   object-position: 50% 30%;
-  opacity: 0.55;
+  /* 0.65 rather than 0.55: the artwork should read as a background, not as a
+     tint — the scrim above it still keeps the cards and text readable. */
+  opacity: 0.65;
   filter: blur(18px) saturate(1.1);
   transform: scale(1.06);
 }

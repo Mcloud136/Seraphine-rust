@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   Badge,
@@ -19,6 +19,8 @@ import { DismissRegular } from "@fluentui/react-icons";
 import { AssetImage } from "./AssetImage";
 import { IconPickerDialog, type PickerItem } from "./IconPickerDialog";
 import { friendlyError } from "./errors";
+import { createAutoSaver, type AutoSaver, type SaveStatus } from "./autoSave";
+import { listen } from "@tauri-apps/api/event";
 import { CHAMPION_KEYWORDS } from "./championAliases";
 import type { AppConfig, FunctionConfig } from "./config";
 import { useCatalogRefresh } from "./useCatalogRefresh";
@@ -117,7 +119,7 @@ export default function GameFunctionsPage({
     autoAcceptMatchingDelay: String(config.functions.autoAcceptMatchingDelay),
     autoBanDelay: String(config.functions.autoBanDelay),
   });
-  const [saving, setSaving] = useState(false);
+  const [status, setStatus] = useState<SaveStatus>("idle");
   const [message, setMessage] = useState("");
   const [listPosition, setListPosition] = useState("general");
   const [champions, setChampions] = useState<Record<string, string>>({});
@@ -132,7 +134,45 @@ export default function GameFunctionsPage({
     onConfirm: (ids: number[]) => void;
   } | null>(null);
 
+  // The latest value the backend accepted; used for the rollback on a failed
+  // write and as the seed source when no local edit is waiting.
+  const configRef = useRef(config);
+  configRef.current = config;
+
+  const writePatch = useCallback(
+    async (patch: Record<string, unknown>) => {
+      const saved = await invoke<AppConfig>("config_patch", { patch });
+      onSaved(saved);
+    },
+    [onSaved],
+  );
+
+  const saverRef = useRef<AutoSaver | null>(null);
+  if (!saverRef.current) {
+    saverRef.current = createAutoSaver({
+      write: writePatch,
+      onStatus: (next, cause) => {
+        setStatus(next);
+        if (next === "error") {
+          const accepted = configRef.current.functions;
+          setDraft(accepted);
+          setNumberText({
+            careerGamesNumber: String(accepted.careerGamesNumber),
+            autoAcceptMatchingDelay: String(accepted.autoAcceptMatchingDelay),
+            autoBanDelay: String(accepted.autoBanDelay),
+          });
+          setMessage(friendlyError(cause, "保存失败，请稍后重试。"));
+        } else if (next === "saved") {
+          setMessage("");
+        }
+      },
+    });
+  }
+
+  // Re-seed only when the page is not holding a newer edit, otherwise the
+  // echo of a completed write could clobber a switch toggled right after it.
   useEffect(() => {
+    if (saverRef.current?.hasPending()) return;
     setDraft(config.functions);
     setNumberText({
       careerGamesNumber: String(config.functions.careerGamesNumber),
@@ -140,6 +180,33 @@ export default function GameFunctionsPage({
       autoBanDelay: String(config.functions.autoBanDelay),
     });
   }, [config]);
+
+  // Leaving the page or closing the window must not lose a debounced change.
+  useEffect(() => {
+    const saver = saverRef.current;
+    const onUnload = () => void saver?.flush();
+    window.addEventListener("beforeunload", onUnload);
+    return () => {
+      window.removeEventListener("beforeunload", onUnload);
+      void saver?.flush();
+    };
+  }, []);
+
+  useEffect(() => {
+    let disposed = false;
+    const unlisten = listen("settings://flush", () => {
+      void (async () => {
+        await saverRef.current?.flush();
+        if (!disposed) {
+          await invoke("settings_flush_done").catch(() => undefined);
+        }
+      })();
+    }).catch(() => () => {});
+    return () => {
+      disposed = true;
+      void unlisten.then((stop) => stop());
+    };
+  }, []);
 
   const loadCatalog = useCallback(async () => {
     try {
@@ -186,8 +253,20 @@ export default function GameFunctionsPage({
   function update<K extends keyof FunctionConfig>(
     key: K,
     value: FunctionConfig[K],
+    delay = 300,
   ) {
     setDraft((current) => ({ ...current, [key]: value }));
+    saverRef.current?.schedule({ functions: { [key]: value } }, delay);
+  }
+
+  /** Typing a number writes the clamped value after the input goes quiet. */
+  function onNumberChange(key: NumberKey, text: string) {
+    setNumberText((current) => ({ ...current, [key]: text }));
+    const parsed = Number(text);
+    if (text.trim() === "" || !Number.isFinite(parsed)) return;
+    const [min, max] = NUMBER_RANGES[key];
+    const next = Math.min(max, Math.max(min, Math.round(parsed)));
+    if (next !== draft[key]) update(key, next, 400);
   }
 
   function commitNumber(key: NumberKey) {
@@ -197,23 +276,7 @@ export default function GameFunctionsPage({
       ? Math.min(max, Math.max(min, Math.round(parsed)))
       : draft[key];
     setNumberText((current) => ({ ...current, [key]: String(next) }));
-    if (next !== draft[key]) update(key, next);
-  }
-
-  async function save() {
-    setSaving(true);
-    setMessage("");
-    try {
-      const saved = await invoke<AppConfig>("config_patch", {
-        patch: { functions: draft },
-      });
-      onSaved(saved);
-      setMessage("已保存游戏功能设置。");
-    } catch (cause) {
-      setMessage(friendlyError(cause, "保存失败，请稍后重试。"));
-    } finally {
-      setSaving(false);
-    }
+    if (next !== draft[key]) update(key, next, 400);
   }
 
   const banKey = BAN_KEYS[listPosition as keyof typeof BAN_KEYS];
@@ -272,9 +335,13 @@ export default function GameFunctionsPage({
     <div className={styles.page}>
       <div className={styles.header}>
         <Title3>游戏功能</Title3>
-        <Button appearance="primary" disabled={saving} onClick={() => void save()}>
-          {saving ? "保存中…" : "保存设置"}
-        </Button>
+        <Caption1 className={styles.muted}>
+          {status === "saving"
+            ? "保存中…"
+            : status === "error"
+              ? "未保存"
+              : "设置已自动保存"}
+        </Caption1>
       </div>
       {message && (
         <MessageBar intent={message.startsWith("已") ? "success" : "error"}>
@@ -291,12 +358,7 @@ export default function GameFunctionsPage({
               min={1}
               max={20}
               value={numberText.careerGamesNumber}
-              onChange={(_, data) =>
-                setNumberText((current) => ({
-                  ...current,
-                  careerGamesNumber: data.value,
-                }))
-              }
+              onChange={(_, data) => onNumberChange("careerGamesNumber", data.value)}
               onBlur={() => commitNumber("careerGamesNumber")}
             />
           </Field>
@@ -313,12 +375,7 @@ export default function GameFunctionsPage({
               type="number"
               min={0}
               value={numberText.autoAcceptMatchingDelay}
-              onChange={(_, data) =>
-                setNumberText((current) => ({
-                  ...current,
-                  autoAcceptMatchingDelay: data.value,
-                }))
-              }
+              onChange={(_, data) => onNumberChange("autoAcceptMatchingDelay", data.value)}
               onBlur={() => commitNumber("autoAcceptMatchingDelay")}
             />
           </Field>
@@ -388,12 +445,7 @@ export default function GameFunctionsPage({
               type="number"
               min={0}
               value={numberText.autoBanDelay}
-              onChange={(_, data) =>
-                setNumberText((current) => ({
-                  ...current,
-                  autoBanDelay: data.value,
-                }))
-              }
+              onChange={(_, data) => onNumberChange("autoBanDelay", data.value)}
               onBlur={() => commitNumber("autoBanDelay")}
             />
           </Field>

@@ -1,8 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { FluentProvider, Spinner } from "@fluentui/react-components";
+import { Button, FluentProvider, Spinner } from "@fluentui/react-components";
+import { DismissRegular, SubtractRegular } from "@fluentui/react-icons";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import OpggPage from "./OpggPage";
+import { loadWindowBackground } from "./windowBackground";
 import {
   applySkin,
   applyZoom,
@@ -25,6 +28,7 @@ export default function OpggWindow() {
   const [config, setConfig] = useState<AppConfig | null>(null);
   const [connected, setConnected] = useState(false);
   const theme = useMemo(() => buildTheme(config), [config]);
+  const [bgUrl, setBgUrl] = useState<string | null>(null);
 
   useEffect(() => {
     let disposed = false;
@@ -49,6 +53,17 @@ export default function OpggWindow() {
 
   useEffect(() => {
     applySkin(config ? resolveSkin(config) : cachedSkin());
+  }, [config]);
+  // The popup shows the same blurred artwork as the main window.
+  useEffect(() => {
+    if (!config) return;
+    let disposed = false;
+    void loadWindowBackground(resolveSkin(config)).then((url) => {
+      if (!disposed) setBgUrl(url);
+    });
+    return () => {
+      disposed = true;
+    };
   }, [config]);
 
   // Same animation switch as the main window: it follows the stored mode and
@@ -92,26 +107,46 @@ export default function OpggWindow() {
 
   return (
     <FluentProvider theme={theme} style={{ height: "100%" }}>
-      <div
-        style={{
-          height: "100%",
-          overflowY: "auto",
-          padding: 16,
-          boxSizing: "border-box",
-        }}
-      >
-        {config ? (
-          <OpggPage
-            connected={connected}
-            defaults={{
-              region: config.functions.opggRegion,
-              tier: config.functions.opggTier,
-              position: config.functions.opggPosition,
-            }}
-          />
-        ) : (
-          <Spinner label="读取 OP.GG 设置…" />
-        )}
+      <div className="opggRoot">
+        {bgUrl ? (
+          <div className="windowBg" aria-hidden="true">
+            <img src={bgUrl} alt="" decoding="async" />
+            <div className="windowBgScrim" />
+          </div>
+        ) : null}
+        <div className="opggTitlebar titlebarScrim" data-tauri-drag-region>
+          <span className="opggBrand">
+            SERAPHINE <span>· OP.GG</span>
+          </span>
+          <div className="opggTitlebarButtons">
+            <Button
+              appearance="subtle"
+              icon={<SubtractRegular />}
+              aria-label="最小化"
+              onClick={() => void getCurrentWindow().minimize()}
+            />
+            <Button
+              appearance="subtle"
+              icon={<DismissRegular />}
+              aria-label="关闭"
+              onClick={() => void getCurrentWindow().hide()}
+            />
+          </div>
+        </div>
+        <div className="opggContent">
+          {config ? (
+            <OpggPage
+              connected={connected}
+              defaults={{
+                region: config.functions.opggRegion,
+                tier: config.functions.opggTier,
+                position: config.functions.opggPosition,
+              }}
+            />
+          ) : (
+            <Spinner label="读取 OP.GG 设置…" />
+          )}
+        </div>
       </div>
     </FluentProvider>
   );

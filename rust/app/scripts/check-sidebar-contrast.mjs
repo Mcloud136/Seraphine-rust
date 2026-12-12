@@ -8,8 +8,8 @@ import { fileURLToPath } from "node:url";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const css = readFileSync(path.join(here, "..", "src", "styles.css"), "utf8");
 
-const SKINS = ["miku", "gwen", "star", "grok", "bat"];
-const MINIMUM = { miku: 4.5, gwen: 4.5, star: 6, grok: 4.5, bat: 4.5 };
+const SKINS = ["grok", "bat"];
+const MINIMUM = { grok: 4.5, bat: 4.5 };
 const HOME_MINIMUM = 4.5;
 
 function block(skin) {

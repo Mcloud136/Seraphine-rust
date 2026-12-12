@@ -27,9 +27,9 @@ describe("sidebar artwork slots", () => {
       "home",
       "search",
       "gameinfo",
-      "functions",
-      "opgg",
       "tft",
+      "opgg",
+      "functions",
       "auxiliary",
       "settings",
     ]);

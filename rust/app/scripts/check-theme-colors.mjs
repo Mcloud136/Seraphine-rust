@@ -23,7 +23,7 @@ const tokens = JSON.parse(
 const designDoc = readFileSync(path.join(repo, "docs", "design", "design.md"), "utf8");
 const themesDoc = readFileSync(path.join(repo, "docs", "design", "themes.md"), "utf8");
 
-const SKINS = ["miku", "gwen", "star", "grok", "bat"];
+const SKINS = ["grok", "bat"];
 const problems = [];
 const lower = (value) => String(value).toLowerCase();
 
@@ -219,7 +219,7 @@ for (const id of SKINS) {
 }
 
 // Every skin carries exactly the same semantic token names as the base skin.
-const baseKeys = Object.keys(tokens.skins.miku.semantic ?? {});
+const baseKeys = Object.keys(tokens.skins[SKINS[0]].semantic ?? {});
 for (const id of SKINS) {
   const keys = Object.keys(tokens.skins[id]?.semantic ?? {});
   const missing = baseKeys.filter((key) => !keys.includes(key));
@@ -229,13 +229,6 @@ for (const id of SKINS) {
       `${id}: semantic tokens differ (missing=${missing.join(",") || "-"} extra=${extra.join(",") || "-"})`,
     );
   }
-}
-
-// The whole gwen token tree must not carry a retired coffee colour.
-const gwenTree = JSON.stringify(tokens.skins.gwen).toLowerCase();
-const stale = RETIRED.filter((hex) => gwenTree.includes(hex));
-if (stale.length) {
-  problems.push(`tokens.json gwen: retired colours still present: ${stale.join(", ")}`);
 }
 
 scanRetired("docs/design/design.md", designDoc);

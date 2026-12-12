@@ -6,10 +6,7 @@ export type ThemeArtKind = "hero" | "emblem";
 
 /** Files the download script writes into the local theme asset cache. */
 const ART_FILES: Record<SkinId, Partial<Record<ThemeArtKind, string>>> = {
-  miku: { hero: "miku-hero.png" },
-  gwen: { hero: "gwen-hero.jpg" },
-  star: { hero: "star-hero.jpg" },
-  // Grok ships no hero file; the home page falls back to the curated idle art.
+  // Both skins ship curated artwork, so the home page never needs a hero file.
   grok: {},
   bat: {},
 };

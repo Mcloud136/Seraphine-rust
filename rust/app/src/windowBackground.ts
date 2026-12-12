@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import type { SkinId } from "./theme";
 
 /**
@@ -7,11 +7,8 @@ import type { SkinId } from "./theme";
  * backend like every other sidebar asset.
  */
 const WINDOW_BG: Record<SkinId, string> = {
-  miku: "skins/miku/follower-idle.png",
-  gwen: "gwen-hero.jpg",
-  star: "star-hero.jpg",
-  grok: "skins/grok/follower-idle.png",
-  bat: "skins/bat/window-bg.jpg",
+  grok: "skins/grok/window-bg.webp",
+  bat: "skins/bat/window-bg.webp",
 };
 
 let cached: { skin: SkinId; url: string } | null = null;
@@ -25,7 +22,10 @@ export async function loadWindowBackground(
 ): Promise<string | null> {
   if (cached?.skin === skin) return cached.url;
   try {
-    const url = await invoke<string>("sidebar_asset", { rel: WINDOW_BG[skin] });
+    const path = await invoke<string>("sidebar_asset_path", {
+      rel: WINDOW_BG[skin],
+    });
+    const url = convertFileSrc(path);
     cached = { skin, url };
     return url;
   } catch {

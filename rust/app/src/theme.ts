@@ -9,7 +9,7 @@ import type { AppConfig } from "./config";
 
 type Rgb = [number, number, number];
 
-export type SkinId = "miku" | "gwen" | "star" | "grok" | "bat";
+export type SkinId = "grok" | "bat";
 
 export interface SkinDefinition {
   id: SkinId;
@@ -35,71 +35,6 @@ export interface SkinDefinition {
  * a `:root[data-skin="…"]` block in styles.css — components stay untouched.
  */
 export const SKINS: Record<SkinId, SkinDefinition> = {
-  miku: {
-    id: "miku",
-    label: "初音未来",
-    brand: "#39C5BB",
-    light: {
-      colorNeutralBackground2: "#FFFFFF",
-      colorNeutralStroke2: "#CFEDE9",
-      // Miku's muted colour is close to the 4.5:1 threshold, so secondary
-      // text uses the darker secondary token (design.md §10.2).
-      colorNeutralForeground3: "#2E5B57",
-      colorNeutralBackground3: "#E5F8F5",
-      colorNeutralForeground1: "#0E3B3A",
-      colorBrandStroke1: "#14746C",
-      colorBrandBackground2: "#8FF0E6",
-      colorPaletteGreenBackground3: "#14746C",
-      colorPaletteRedBackground3: "#B3405A",
-      colorPaletteGreenBorder1: "#0B5A53",
-      colorPaletteRedBorder1: "#8E1F3B",
-    },
-    button: { background: "#14746C", foreground: "#FFFFFF" },
-    onTint: "#0E3B3A",
-    accentDeep: "#14746C",
-  },
-  gwen: {
-    id: "gwen",
-    label: "咖啡甜心 格温",
-    brand: "#E8829F",
-    light: {
-      colorNeutralBackground2: "#FFFAFB",
-      colorNeutralStroke2: "#F2CFD9",
-      colorNeutralForeground3: "#8A5666",
-      colorNeutralBackground3: "#FFF4F7",
-      colorNeutralForeground1: "#43202B",
-      colorBrandStroke1: "#A8446A",
-      colorBrandBackground2: "#F9D6E0",
-      colorPaletteGreenBackground3: "#2E7D5B",
-      colorPaletteRedBackground3: "#A94456",
-      colorPaletteGreenBorder1: "#1F6247",
-      colorPaletteRedBorder1: "#8E1F3B",
-    },
-    button: { background: "#A8446A", foreground: "#FFFFFF" },
-    onTint: "#43202B",
-    accentDeep: "#A8446A",
-  },
-  star: {
-    id: "star",
-    label: "星之守护者",
-    brand: "#E85D9E",
-    light: {
-      colorNeutralBackground2: "#FFFFFF",
-      colorNeutralStroke2: "#E4DCF8",
-      colorNeutralForeground3: "#6A5C8E",
-      colorNeutralBackground3: "#F0E9FB",
-      colorNeutralForeground1: "#2B1D4E",
-      colorBrandStroke1: "#5B3FB0",
-      colorBrandBackground2: "#FFD9EA",
-      colorPaletteGreenBackground3: "#1E7A63",
-      colorPaletteRedBackground3: "#B03060",
-      colorPaletteGreenBorder1: "#17604C",
-      colorPaletteRedBorder1: "#8E1F4B",
-    },
-    button: { background: "#FFD166", foreground: "#2A1030" },
-    onTint: "#2B1D4E",
-    accentDeep: "#B02A6A",
-  },
   grok: {
     id: "grok",
     label: "Grok 金发哥特",
@@ -149,19 +84,13 @@ export const SKINS: Record<SkinId, SkinDefinition> = {
   },
 };
 
-export const DEFAULT_SKIN: SkinId = "miku";
+export const DEFAULT_SKIN: SkinId = "grok";
 const DEFAULT_THEME_RGB: Rgb = [0, 159, 170];
 const SKIN_STORAGE_KEY = "seraphine.skin";
 
 export function resolveSkin(config: AppConfig | null): SkinId {
   const raw = config?.theme.skin;
-  return raw === "gwen" ||
-    raw === "star" ||
-    raw === "miku" ||
-    raw === "grok" ||
-    raw === "bat"
-    ? raw
-    : DEFAULT_SKIN;
+  return raw === "grok" || raw === "bat" ? raw : DEFAULT_SKIN;
 }
 
 /** Applies the skin attribute and caches it for the first paint. */
@@ -189,13 +118,7 @@ export function clearFirstPaintBackground(): void {
 export function cachedSkin(): SkinId {
   try {
     const raw = window.localStorage.getItem(SKIN_STORAGE_KEY);
-    return raw === "gwen" ||
-      raw === "star" ||
-      raw === "miku" ||
-      raw === "grok" ||
-      raw === "bat"
-      ? raw
-      : DEFAULT_SKIN;
+    return raw === "grok" || raw === "bat" ? raw : DEFAULT_SKIN;
   } catch {
     return DEFAULT_SKIN;
   }

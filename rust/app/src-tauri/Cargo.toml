@@ -1,6 +1,6 @@
 [package]
 name = "seraphine-app"
-version = "2.1.0"
+version = "2.1.1"
 edition = "2021"
 rust-version = "1.80"
 license = "MIT"
@@ -17,7 +17,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 seraphine-core = { path = "../../crates/seraphine-core" }
 seraphine-platform = { path = "../../crates/platform" }
-tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri = { version = "2", features = ["protocol-asset", "tray-icon", "image-png"] }
 tauri-plugin-process = "2"
 tauri-plugin-single-instance = "2"
 tauri-plugin-updater = "2"
