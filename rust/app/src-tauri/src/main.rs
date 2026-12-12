@@ -504,6 +504,47 @@ fn persist_window_size(handle: tauri::AppHandle, scale: f64, width: u32, height:
     });
 }
 
+/// True when the current process carries an elevated (administrator) token.
+///
+/// The PE manifest requests `requireAdministrator`, so Windows elevates the
+/// process before any of this runs; the probe only feeds the startup log so a
+/// field report can tell an elevated launch from a standard one.
+#[cfg(windows)]
+fn is_elevated() -> bool {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::Security::{
+        GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY,
+    };
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+    // SAFETY: the token handle is closed on every path after a successful
+    // OpenProcessToken; the struct and its size describe the same buffer.
+    unsafe {
+        let mut token = std::ptr::null_mut();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+            return false;
+        }
+        let mut elevation = TOKEN_ELEVATION {
+            TokenIsElevated: 0,
+        };
+        let mut size = std::mem::size_of::<TOKEN_ELEVATION>() as u32;
+        let ok = GetTokenInformation(
+            token,
+            TokenElevation,
+            &mut elevation as *mut _ as *mut core::ffi::c_void,
+            size,
+            &mut size,
+        );
+        CloseHandle(token);
+        ok != 0 && elevation.TokenIsElevated != 0
+    }
+}
+
+#[cfg(not(windows))]
+fn is_elevated() -> bool {
+    false
+}
+
 /// Canvas colour of the active skin, used as the window/webview background so
 /// the window is not white between creation and the first page paint.
 /// `None` keeps the transparent/Mica path for the future "no skin" mode.
@@ -1752,6 +1793,85 @@ fn set_lock_config(state: State<'_, AppState>, enabled: bool) -> Result<bool, St
         .map_err(detail)
 }
 
+/// Scheduled task that starts the app at logon with the highest available
+/// privileges, so the desktop shortcut no longer needs a UAC prompt.
+const AUTOSTART_TASK: &str = "Seraphine Rust Autostart";
+
+#[cfg(windows)]
+fn run_schtasks(args: &[&str]) -> std::io::Result<std::process::ExitStatus> {
+    use std::os::windows::process::CommandExt;
+    // CREATE_NO_WINDOW: schtasks must never flash a console.
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    std::process::Command::new("schtasks")
+        .args(args)
+        .creation_flags(CREATE_NO_WINDOW)
+        .status()
+}
+
+/// True when the logon task exists. The task, not a config flag, is the
+/// source of truth, so deleting it outside the app is reflected immediately.
+fn autostart_enabled() -> bool {
+    #[cfg(windows)]
+    {
+        return run_schtasks(&["/Query", "/TN", AUTOSTART_TASK])
+            .map(|status| status.success())
+            .unwrap_or(false);
+    }
+    #[cfg(not(windows))]
+    false
+}
+
+#[cfg(windows)]
+fn apply_autostart(enabled: bool) -> Result<bool, String> {
+    if enabled {
+        let exe = std::env::current_exe().map_err(|error| error.to_string())?;
+        let task_command = format!("\"{}\"", exe.display());
+        let status = run_schtasks(&[
+            "/Create",
+            "/TN",
+            AUTOSTART_TASK,
+            "/TR",
+            &task_command,
+            "/SC",
+            "ONLOGON",
+            "/RL",
+            "HIGHEST",
+            "/DELAY",
+            "0000:15",
+            "/F",
+        ])
+        .map_err(|error| error.to_string())?;
+        if !status.success() {
+            return Err("schtasks could not register the logon task".into());
+        }
+    } else if autostart_enabled() {
+        let status = run_schtasks(&["/Delete", "/TN", AUTOSTART_TASK, "/F"])
+            .map_err(|error| error.to_string())?;
+        if !status.success() {
+            return Err("schtasks could not remove the logon task".into());
+        }
+    }
+    Ok(autostart_enabled())
+}
+
+#[cfg(not(windows))]
+fn apply_autostart(_enabled: bool) -> Result<bool, String> {
+    Err("autostart is only available on Windows".into())
+}
+
+#[tauri::command]
+fn autostart_state() -> bool {
+    autostart_enabled()
+}
+
+#[tauri::command]
+fn set_autostart(enabled: bool) -> Result<bool, String> {
+    log::info!("autostart: requested enabled={enabled}");
+    let state = apply_autostart(enabled)?;
+    log::info!("autostart: now enabled={state}");
+    Ok(state)
+}
+
 #[tauri::command]
 async fn auxiliary_read(state: State<'_, AppState>, path: String) -> Result<Value, String> {
     const ALLOWED: [&str; 3] = [
@@ -2065,6 +2185,12 @@ fn main() {
     let paths = AppPaths::discover();
     // The logger comes first: a failure before it would leave no trace at all.
     init_logger(&paths, 40);
+    // The manifest requests administrator rights; this line tells a field
+    // report whether the process actually carries the elevated token.
+    startup_log(format!(
+        "privileges: {}",
+        if is_elevated() { "administrator" } else { "standard user" }
+    ));
     startup_log(format!(
         "Seraphine Rust {} ({}) starting",
         env!("CARGO_PKG_VERSION"),
@@ -2275,7 +2401,9 @@ fn main() {
             theme_asset,
             sidebar_assets,
             sidebar_asset,
-            sidebar_asset_path
+            sidebar_asset_path,
+            autostart_state,
+            set_autostart
         ])
         .setup(move |app| {
             // The main window is created here instead of by Tauri from the
@@ -2757,6 +2885,20 @@ mod sidebar_tests {
         let path = root.join(rel);
         std::fs::create_dir_all(path.parent().expect("parent")).expect("dir");
         std::fs::write(path, b"x").expect("file");
+    }
+
+    /// Manual gate: touches the real Task Scheduler, so CI skips it.
+    /// Run with `cargo test --bin seraphine-app autostart_task_round_trip -- --ignored`.
+    #[cfg(windows)]
+    #[test]
+    #[ignore]
+    fn autostart_task_round_trip() {
+        let _ = apply_autostart(false);
+        assert!(!autostart_enabled(), "task must start absent");
+        assert_eq!(apply_autostart(true).unwrap(), true);
+        assert!(autostart_enabled(), "task must exist after enabling");
+        assert_eq!(apply_autostart(false).unwrap(), false);
+        assert!(!autostart_enabled(), "task must be gone after disabling");
     }
 
     #[test]

@@ -109,6 +109,8 @@ export default function SettingsPage({
   );
   const autoChecked = useRef(false);
   const [status, setStatus] = useState<SaveStatus>("idle");
+  const [autostart, setAutostart] = useState(false);
+  const [autostartBusy, setAutostartBusy] = useState(false);
   const [resetConfirm, setResetConfirm] = useState(false);
   const [resetting, setResetting] = useState(false);
   const [message, setMessage] = useState("");
@@ -136,6 +138,15 @@ export default function SettingsPage({
     setDraft(config);
     setPollText(String(config.general.processPollMs));
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active]);
+
+  // The scheduled task is the source of truth for autostart, so the switch is
+  // re-read whenever the page becomes visible.
+  useEffect(() => {
+    if (!active) return;
+    void invoke<boolean>("autostart_state")
+      .then(setAutostart)
+      .catch(() => undefined);
   }, [active]);
 
   useEffect(() => {
@@ -304,6 +315,24 @@ export default function SettingsPage({
     }
   }
 
+  /** Registers or removes the elevated logon task; the task reports the result. */
+  async function toggleAutostart(enabled: boolean) {
+    setAutostartBusy(true);
+    setMessage("");
+    try {
+      const next = await invoke<boolean>("set_autostart", { enabled });
+      setAutostart(next);
+    } catch (cause) {
+      setMessage(friendlyError(cause, "设置开机自启失败，请稍后重试。"));
+      const current = await invoke<boolean>("autostart_state").catch(
+        () => autostart,
+      );
+      setAutostart(current);
+    } finally {
+      setAutostartBusy(false);
+    }
+  }
+
   async function resetDefaults() {
     setResetConfirm(false);
     // Flush first, then lock the page: a stale draft must never be patched on
@@ -388,6 +417,17 @@ export default function SettingsPage({
               }
             />
           </Field>
+          <Field label="开机自启（管理员）">
+            <Switch
+              checked={autostart}
+              disabled={autostartBusy}
+              onChange={(_, data) => void toggleAutostart(data.checked)}
+            />
+          </Field>
+          <Caption1 className={styles.muted}>
+            登录 Windows 后 15 秒以管理员身份自动启动（系统任务计划）；之后从快捷方式启动会直接唤起已有窗口，不再询问
+            UAC。
+          </Caption1>
           <Field label="客户端轮询间隔（毫秒）">
             <Input
               type="number"

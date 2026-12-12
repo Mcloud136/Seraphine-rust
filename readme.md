@@ -1,6 +1,6 @@
 # Seraphine Rust
 
-简体中文 · Windows 10/11 x64 · **v2.1.1**
+简体中文 · Windows 10/11 x64 · **v2.2.0**
 
 > 英雄联盟战绩查询与辅助工具：Rust / Tauri 2 重写，支持国服 HN1、OP.GG、云顶之弈（TFT）、极地大乱斗（ARAM）、实时对局信息与自动化。启动更快、内存更低，写操作带允许清单、阶段校验与读回确认。
 
@@ -18,8 +18,14 @@
 - **开箱即用**：无需环境变量或隐藏开关；自动接受默认开启，自动禁用/选用/技能在「游戏功能」中按需启用。所有写入仍经过允许清单、阶段校验、读回确认与写守卫。
 - **角色主题**：两套皮肤——「Grok 金发哥特」（Ani）与深色的「Grok 蝙蝠娘」。主题素材按显示尺寸重编码为 WebP（约 **680 KiB**），经 Tauri 资源协议直接加载，首帧更快。
 - **双源分发**：GitHub 负责构建与签名，Gitee 提供国内下载与更新；更新检查 Gitee 优先、GitHub 回退。
-- **安装包**：NSIS 自动更新包（约 **4.98 MiB**）与全中文 Inno Setup 安装包（约 **6.62 MiB**），两者都自带主题素材。
+- **安装包**：NSIS 自动更新包（约 **4.99 MiB**）与全中文 Inno Setup 安装包（约 **6.63 MiB**），两者都自带主题素材。
 - **许可**：MIT；安装包内含中文用户协议。
+
+## 2.2.0 更新
+
+- **以管理员身份运行**：应用清单请求 `requireAdministrator`，由 Windows 在启动时提权（关闭 UAC 的机器静默）。原因：客户端经 WeGame 启动时以管理员运行，普通权限进程读不到它的 lockfile 与凭据，就会连不上。
+- **开机自启（管理员）**：设置 →「常规」新增开关（默认关闭）。开启后注册系统任务计划，登录 Windows 15 秒后以最高权限启动；之后从快捷方式启动只唤起已有窗口，不再弹 UAC。NSIS 与 Inno 两种安装包卸载时都会删除该任务。
+- 「修复客户端窗口 / 一键修复」不再单独弹 UAC（主进程已提权）。
 
 ## 2.1.1 更新
 
@@ -97,10 +103,10 @@
 
 | 渠道 | 安装包 | 说明 |
 | --- | --- | --- |
-| Gitee（推荐国内） | [SeraphineRust-2.1.1-setup-zh.exe](https://gitee.com/wxbns/seraphine-rust/releases/download/v2.1.1/SeraphineRust-2.1.1-setup-zh.exe) | 全中文 Inno Setup 向导，适合首次安装 |
-| Gitee | [v2.1.1 Release](https://gitee.com/wxbns/seraphine-rust/releases/tag/v2.1.1) | 中文包、NSIS、签名与 ARAM 数据 |
-| GitHub | [Seraphine.Rust_2.1.1_x64-setup.exe](https://github.com/Mcloud136/Seraphine-rust/releases/download/v2.1.1/Seraphine.Rust_2.1.1_x64-setup.exe) | NSIS 自动更新包，与更新器下载的是同一个 |
-| GitHub | [v2.1.1 Release](https://github.com/Mcloud136/Seraphine-rust/releases/tag/v2.1.1) | 全部构建产物与源码 |
+| Gitee（推荐国内） | [SeraphineRust-2.2.0-setup-zh.exe](https://gitee.com/wxbns/seraphine-rust/releases/download/v2.2.0/SeraphineRust-2.2.0-setup-zh.exe) | 全中文 Inno Setup 向导，适合首次安装 |
+| Gitee | [v2.2.0 Release](https://gitee.com/wxbns/seraphine-rust/releases/tag/v2.2.0) | 中文包、NSIS、签名与 ARAM 数据 |
+| GitHub | [Seraphine.Rust_2.2.0_x64-setup.exe](https://github.com/Mcloud136/Seraphine-rust/releases/download/v2.2.0/Seraphine.Rust_2.2.0_x64-setup.exe) | NSIS 自动更新包，与更新器下载的是同一个 |
+| GitHub | [v2.2.0 Release](https://github.com/Mcloud136/Seraphine-rust/releases/tag/v2.2.0) | 全部构建产物与源码 |
 | 最新版 | [Releases / latest](https://github.com/Mcloud136/Seraphine-rust/releases/latest) | 始终指向当前最新版本 |
 
 安装前请确认已安装 **Microsoft Edge WebView2 Runtime**（Windows 10/11 通常已自带；缺失时安装程序会提示）。两种安装包统一安装到：
@@ -114,8 +120,14 @@
 **该选 NSIS 还是 Inno 安装包？**
 两者内容相同、都自带主题素材。NSIS 是自动更新通道（更新器下载的就是它）；Inno 提供全中文向导，适合首次安装或从 Gitee 手动下载。
 
+**运行需要管理员权限吗？**
+需要。应用清单请求 `requireAdministrator`：客户端（尤其经 WeGame 启动时）以管理员运行时，普通权限进程读不到它的 lockfile 与凭据，也就连不上。Windows 会在启动时请求一次 UAC（关闭了 UAC 的机器直接以管理员令牌启动）；安装程序本身仍是按用户安装，不需要提权。
+
 **启动后任务栏闪一下就没窗口？**
 确认没有另一个实例在运行（单实例会把旧窗口唤到前台）；若仍无窗口，查看 `%LOCALAPPDATA%\Seraphine\app\log\seraphine.log` 与启动时弹出的原生提示。缺少 WebView2 Runtime 时安装程序会提示下载。
+
+**开机自启会弹 UAC 吗？**
+设置 →「常规」里开启「开机自启（管理员）」后，会注册一个系统任务计划：登录 Windows 15 秒后以最高权限启动一次；之后从快捷方式启动只会唤起已有窗口，不再弹 UAC。关闭开关或卸载程序（NSIS 与 Inno 两种安装包都带清理）会删除该任务。默认关闭。
 
 **OP.GG 显示获取失败？**
 先确认能正常打开 `op.gg`；应用使用系统网络设置，需要代理时请自行开启系统代理或代理程序。2.1.1 已修复锁定默认值导致的参数错误；若仍失败，日志会记录具体参数。
@@ -162,7 +174,7 @@ cargo test --release --workspace
 
 ```text
 cd ..
-set SERAPHINE_INSTALLER_VERSION=2.1.1
+set SERAPHINE_INSTALLER_VERSION=2.2.0
 "C:\Program Files\Inno Setup 7\ISCC.exe" installer\seraphine-rust.iss
 ```
 

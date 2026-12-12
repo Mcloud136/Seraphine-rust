@@ -83,6 +83,10 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopico
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
 
+[UninstallRun]
+; The optional elevated logon task points at this exe; remove it on uninstall.
+Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /TN ""Seraphine Rust Autostart"" /F"; Flags: runhidden; RunOnceId: "RemoveSeraphineAutostart"
+
 [Code]
 function WebView2Installed: Boolean;
 begin
