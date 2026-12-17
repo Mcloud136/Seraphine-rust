@@ -2,9 +2,9 @@
   "champions": 132,
   "file": "AramBuff.json",
   "gameVersion": "16.24",
-  "generatedAt": "2026-12-16T19:22:03Z",
+  "generatedAt": "2026-12-17T15:41:04Z",
   "schema": 1,
-  "sha256": "b0f3c39334390429b635d77f50b12a1e0b66dbf5662ccfc28036e7cd2c1cc6c5",
+  "sha256": "7bdc4715cc74e16c33fe08dd26454cbd6a849c8a7d43887a65c8fa1ebffbb80e",
   "size": 21488,
   "source": "wiki.leagueoflegends.com Module:ChampionData/data",
   "version": "16.24.1"
