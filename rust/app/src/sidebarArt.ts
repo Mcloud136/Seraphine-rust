@@ -11,6 +11,7 @@ export const SIDEBAR_NAV_IDS = [
   "opgg",
   "functions",
   "auxiliary",
+  "loot",
   "settings",
 ] as const;
 
@@ -89,6 +90,7 @@ export function emptySidebarNav<T>(value: T): Record<SidebarNavId, T> {
     opgg: value,
     tft: value,
     auxiliary: value,
+    loot: value,
     settings: value,
   };
 }

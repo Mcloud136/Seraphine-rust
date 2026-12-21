@@ -1,0 +1,21 @@
+{
+  "MYSTERY_1": {
+    "lootId": "MYSTERY_1",
+    "lootName": "MYSTERY_1",
+    "type": "MADE_UP",
+    "displayCategories": "",
+    "count": 1,
+    "value": 0,
+    "isRental": false,
+    "tags": "",
+    "redeemableStatus": "NOT_REDEEMABLE",
+    "disenchantRecipeName": "",
+    "disenchantLootName": "",
+    "disenchantValue": 0,
+    "upgradeLootName": "",
+    "upgradeEssenceName": "",
+    "upgradeEssenceValue": 0,
+    "tilePath": "",
+    "splashPath": ""
+  }
+}

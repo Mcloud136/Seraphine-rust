@@ -31,6 +31,7 @@
 | 国际化 zh/en/pt | i18n/*.ts | todo | 当前仅中文 |
 | 安装包与卸载 | seraphine.iss | done | NSIS 静默安装/启动/卸载 smoke；数据目录保留 |
 | 性能基线 | PresentMon 工具 | partial | 启动/CPU/内存已测；目标机 PresentMon/WPR 待做 |
+| 战利品管理（读取 + 批量分解 + 升级） | 新增（无 Python 对应） | partial | 2026-12-22 实机（HN1，客户端 16.24.848.5056，pid 23760）：概览 10 项/余额蓝精 11618、橙精 550、神话 0；配方逐项核对（DISENCHANT/UPGRADE 可用，OPEN/REROLL 只读提示）；前序真机分解 CHAMPION_RENTAL_74（蓝精 12428→13058）与升级 CHAMPION_RENTAL_60（13058→11618）；本轮验证写入 6 次分解（3 个英雄碎片 CHAMPION_RENTAL_268/107/221 蓝精 11618→14798；3 个皮肤碎片 CHAMPION_SKIN_RENTAL_37001/69002/81008 橙精 550→2450），审计 5 条 batch 落盘、写守卫落盘；异常路径：LOOT_BUSY、过期/缺失 plan_hash 拒绝且无 POST、批次中关闭窗口被拦（loot://exit-blocked）、托盘退出被拦（日志 quit blocked: loot batch running）、协作式停止在 2/3 停止、隔离对账与 300s TTL、368 宽预览弹窗 324px 无溢出；本机 EnableLUA=0 未实测 UAC 路径；/fe/lol-loot 图标 404 用 /lol-game-data/assets/ASSETS/Loot/ + 占位回退 |
 
 ## 下一步优先级
 

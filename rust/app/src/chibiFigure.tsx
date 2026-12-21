@@ -19,7 +19,8 @@ type PropKind =
   | "gear"
   | "trophy"
   | "star"
-  | "wrench";
+  | "wrench"
+  | "box";
 
 const HAIR: Record<SkinId, HairStyle> = {
   grok: "twintail",
@@ -34,6 +35,7 @@ const POSE: Record<SidebarNavId, Pose> = {
   opgg: "cheer",
   tft: "wave",
   auxiliary: "rest",
+  loot: "cheer",
   settings: "rest",
 };
 
@@ -45,6 +47,7 @@ const PROP: Record<SidebarNavId, PropKind> = {
   opgg: "trophy",
   tft: "star",
   auxiliary: "wrench",
+  loot: "box",
   settings: "gear",
 };
 
@@ -66,6 +69,7 @@ const VARIANT: Record<SidebarNavId, number> = {
   opgg: 1,
   tft: 2,
   auxiliary: 0,
+  loot: 1,
   settings: 3,
 };
 
@@ -190,6 +194,14 @@ function Prop({ kind, x, y }: { kind: PropKind; x: number; y: number }) {
         <g transform={`translate(${x} ${y})`}>
           <path d="M-5.6 4.8l5.6-5.6" stroke={INK} strokeWidth="3.2" strokeLinecap="round" />
           <circle cx="2.4" cy="-3.4" r="3.3" fill="none" stroke={INK} strokeWidth="2.3" />
+        </g>
+      );
+    case "box":
+      return (
+        <g transform={`translate(${x} ${y})`}>
+          <rect x="-5" y="-3" width="10" height="8" rx="1.4" fill={ACCENT} stroke={INK} strokeWidth="1.3" />
+          <path d="M-5-3V-4.4c0-1.5 1-2.6 2.3-2.6h5.4C3.9-7 5-5.9 5-4.4V-3" fill="none" stroke={INK} strokeWidth="1.4" />
+          <path d="M-1.4-3v8M1.4-3v8" stroke={OUTFIT_2} strokeWidth="1.2" />
         </g>
       );
   }

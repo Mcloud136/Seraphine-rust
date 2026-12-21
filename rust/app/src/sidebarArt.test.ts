@@ -31,6 +31,7 @@ describe("sidebar artwork slots", () => {
       "opgg",
       "functions",
       "auxiliary",
+      "loot",
       "settings",
     ]);
   });
@@ -94,7 +95,12 @@ describe("sidebar artwork slots", () => {
     expect(slots.nav.home.rest).toBe("own.png");
     expect(slots.nav.search.rest).toBe("s1.png");
     expect(slots.nav.gameinfo.rest).toBe("s2.png");
-    expect(slots.nav.settings.rest).toBe("s1.png");
+    expect(slots.nav.tft.rest).toBe("s1.png");
+    expect(slots.nav.opgg.rest).toBe("s2.png");
+    expect(slots.nav.functions.rest).toBe("s1.png");
+    expect(slots.nav.auxiliary.rest).toBe("s2.png");
+    expect(slots.nav.loot.rest).toBe("s1.png");
+    expect(slots.nav.settings.rest).toBe("s2.png");
     expect(slots.nav.search.follower).toBe("s1.png");
   });
 

@@ -16,6 +16,7 @@ import {
   tokens,
 } from "@fluentui/react-components";
 import {
+  ArchiveRegular,
   ChevronLeftRegular,
   ChevronRightRegular,
   ArrowClockwiseRegular,
@@ -40,6 +41,7 @@ import TftPage from "./TftPage";
 import OpggPage from "./OpggPage";
 import SettingsPage from "./SettingsPage";
 import AuxiliaryPage from "./AuxiliaryPage";
+import LootPage from "./LootPage";
 import { SidebarBackground } from "./SidebarBackground";
 import { loadWindowBackground } from "./windowBackground";
 import { SidebarChibi } from "./SidebarChibi";
@@ -352,6 +354,7 @@ const NAV_ITEMS: {
   { value: "opgg", label: "OP.GG", icon: <TrophyRegular /> },
   { value: "functions", label: "游戏功能", icon: <OptionsRegular /> },
   { value: "auxiliary", label: "辅助工具", icon: <WrenchRegular /> },
+  { value: "loot", label: "战利品", icon: <ArchiveRegular /> },
   { value: "settings", label: "设置", icon: <SettingsRegular /> },
 ];
 
@@ -957,6 +960,13 @@ export default function App() {
             {tab === "auxiliary" && (
               <AuxiliaryPage connected={Boolean(status?.connected)} />
             )}
+
+            <div style={{ display: tab === "loot" ? undefined : "none" }}>
+              <LootPage
+                connected={Boolean(status?.connected)}
+                active={tab === "loot"}
+              />
+            </div>
 
             </div>
           </main>

@@ -8,7 +8,6 @@ use crate::paths::AppPaths;
 use crate::session::SessionManager;
 
 const MAX_ASSET_BYTES: usize = 4 * 1024 * 1024;
-const ASSET_PREFIX: &str = "/lol-game-data/assets/";
 
 /// One catalog endpoint together with the snapshot sections it feeds.
 ///
@@ -335,9 +334,21 @@ pub fn data_url(mime: &str, bytes: &[u8]) -> String {
     format!("data:{mime};base64,{encoded}")
 }
 
+/// Validates an asset path before it is handed to `LcuClient::get_bytes`.
+///
+/// Only the two read-only asset roots are accepted. The path must be plain:
+/// no traversal segments, encoded separators, backslashes, duplicate slashes,
+/// queries, fragments or control characters, and the leaf must be an image.
+/// The loot module reuses this policy for the icon paths it publishes.
+pub fn asset_path_allowed(path: &str) -> bool {
+    // Single shared policy with the loot icon validator so the whitelist
+    // cannot drift between the two read paths.
+    crate::loot::normalize_loot_asset_path(path).is_some()
+}
+
 /// Fetches an LCU asset and returns it as a data URL for the web view.
 pub async fn asset_data_url(session: &SessionManager, path: &str) -> Result<String, CoreError> {
-    if !path.starts_with(ASSET_PREFIX) {
+    if !asset_path_allowed(path) {
         return Err(CoreError::InvalidParams(
             "asset path is outside the game data root".into(),
         ));

@@ -34,3 +34,10 @@
 ## 判定
 
 在上述硬门禁关闭前，不得声明“整个项目已完成 Rust 化”。当前状态为：可运行的 Rust 主应用 + 完整回退路径。
+
+## 战利品（2026-12-22）
+
+- 读取：`GET /lol-loot/v1/player-loot-map` 唯一主源；wallet `?currencyTypes=[...]` 仅可选对照（未作为主源）。
+- 写入：仅经 `WriteService::craft_loot_batch`；通用 `write_lcu` 不允许 `/lol-loot/`。
+- 已实测限制：永久物即使字段齐全也拒绝分解；`nodisenchant`/`prestige` 等标签拒绝；未知配方类型降级为不支持；升级配方白名单仅 CHAMPION_upgrade/SKIN_upgrade。
+- 实机验证（2026-12-22，loottest 构建）：LOOT_BUSY 并发拒绝；过期/缺失 `plan_hash` 拒绝且零 POST；批次运行中非托盘关闭被拦截并发出 `loot://exit-blocked`；托盘「退出」被拦截（日志 `quit blocked: loot batch running`）；协作式停止在 2/3 停止且第 3 项未动；隔离记录对账（方向性变化→清除并记日志）与 300 秒 TTL 过期；368 宽预览弹窗 324px、无溢出。

@@ -84,3 +84,13 @@
 
 - macOS/Linux 支持。
 - 像素级 UI 还原。
+
+## 战利品管理（2026-12-22，首期）
+
+- 导航：侧边栏第 9 项「战利品」（`loot`），`App.tsx`、`sidebarArt.ts`、`main.rs` 的 `SIDEBAR_NAV_IDS`/`sidebar_nav_aliases`、`chibiFigure.tsx` 同步。
+- 核心：`rust/crates/seraphine-core/src/loot.rs`（解析/分类/配方校验/计划/哈希/响应证据/不等式读回）、`loot_service.rs`（审计 JSONL、隔离存储与对账）、`writes.rs` + `loot_batch.rs`（`craft_loot_batch` 批次引擎，复用守卫与 `loot_lock`）。
+- 命令：`loot_overview`、`loot_recipes`、`loot_preview_craft`、`loot_craft_batch`、`loot_stop_batch`；事件 `loot://progress`、`loot://exit-blocked`。
+- 写入范围：Profile D 分解（CHAMPION/SKIN/WARDSKIN/EMOTE_RENTAL、STATSTONE_SHARD）；Profile U 升级（白名单 `CHAMPION_upgrade`/`SKIN_upgrade`，两槽：碎片 + 精髓，精髓数量 == `upgradeEssenceValue`）。其余配方只读展示。
+- 安全：`allowed()` 不放行 `/lol-loot/`；`plan_hash` 必填；逐项预检 + 响应为主 + 读回兜底（单向不等式）；Unknown 按 lootId 持久化隔离（POST 前落盘，崩溃安全；隔离落盘失败则不发 POST）；50 项上限；混批/重复/全非法拒绝；退出拦截（托盘退出与非托盘关闭）；协作式停止（完成当前项后停止）。
+- 证据：`rust/crates/seraphine-core/tests/fixtures/loot/`（脱敏正样本、负样本、`probe-metadata.json`）；实机 2026-12-22 HN1：分解 CHAMPION_RENTAL_74 蓝精 12428→13058；升级 CHAMPION_RENTAL_60 蓝精 13058→11618；本轮异常路径实机：LOOT_BUSY、过期/缺失 `plan_hash` 拒绝且无 POST、关闭窗口拦截（`loot://exit-blocked`）、托盘退出拦截、协作式停止 2/3、隔离对账与 300s TTL、368 宽预览弹窗 324px 无溢出。
+- 命名映射（计划原文 → 实现）：`normalize_asset_path` → `normalize_loot_asset_path`（`catalog::asset_path_allowed` 复用）；`validate_recipe_profile` → `validate_disenchant_recipe` / `validate_upgrade_recipe`；`build_craft_body` → `PlanItem::craft_body`（`plan_batch` 内构建）；`preview_batch` → `plan_from_transport` / `plan_with_map` + 纯函数 `plan_batch`；`LootCraftRequest` → `LootCraftSpec`（`craft_loot_batch` 另收 `plan_hash`）。

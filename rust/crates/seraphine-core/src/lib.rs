@@ -10,6 +10,8 @@ pub mod config;
 pub mod error;
 pub mod gameinfo;
 pub mod live;
+pub mod loot;
+pub mod loot_service;
 pub mod opgg;
 pub mod paths;
 pub mod session;

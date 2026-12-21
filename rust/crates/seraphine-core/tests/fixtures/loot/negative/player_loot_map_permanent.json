@@ -1,0 +1,21 @@
+{
+  "CHAMPION_19": {
+    "lootId": "CHAMPION_19",
+    "lootName": "CHAMPION_19",
+    "type": "CHAMPION",
+    "displayCategories": "CHAMPION",
+    "count": 1,
+    "value": 450,
+    "isRental": false,
+    "tags": "",
+    "redeemableStatus": "REDEEMABLE",
+    "disenchantRecipeName": "CHAMPION_disenchant",
+    "disenchantLootName": "CURRENCY_champion",
+    "disenchantValue": 90,
+    "upgradeLootName": "",
+    "upgradeEssenceName": "",
+    "upgradeEssenceValue": 0,
+    "tilePath": "",
+    "splashPath": ""
+  }
+}

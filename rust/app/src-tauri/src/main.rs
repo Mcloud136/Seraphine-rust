@@ -811,6 +811,10 @@ fn unix_millis() -> u128 {
         .unwrap_or(0)
 }
 
+fn unix_seconds() -> u64 {
+    (unix_millis() / 1000) as u64
+}
+
 fn spawn_auto_reconnect(app: tauri::AppHandle) {
     if app
         .state::<AppState>()
@@ -1010,7 +1014,7 @@ struct SidebarAssetIndex {
     idle: Option<String>,
 }
 
-const SIDEBAR_NAV_IDS: [&str; 8] = [
+const SIDEBAR_NAV_IDS: [&str; 9] = [
     "home",
     "search",
     "gameinfo",
@@ -1018,6 +1022,7 @@ const SIDEBAR_NAV_IDS: [&str; 8] = [
     "opgg",
     "functions",
     "auxiliary",
+    "loot",
     "settings",
 ];
 
@@ -1040,6 +1045,7 @@ fn sidebar_nav_aliases(id: &str) -> &'static [&'static str] {
         "opgg" => &["opgg", "op-gg", "op_gg"],
         "tft" => &["tft"],
         "auxiliary" => &["auxiliary", "tools"],
+        "loot" => &["loot", "loot-manager", "loot_manager"],
         "settings" => &["settings"],
         _ => &[],
     }
@@ -2035,6 +2041,141 @@ async fn opgg_champion_build(
         .map_err(detail)
 }
 
+/// Runs the loot read-only overview: live loot map parsed into item views,
+/// wallet from CURRENCY_* entries, phase/enabled warnings and quarantined ids.
+#[tauri::command]
+async fn loot_overview(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
+    let transport = seraphine_core::loot::LiveLootTransport::new(Arc::clone(&state.session));
+    let map = seraphine_core::loot::transport_map(&transport)
+        .await
+        .map_err(|error| format!("loot error: LOOT_STALE_STATE: {error}"))?;
+    // Reconcile against the exact snapshot the overview renders, so a
+    // quarantine cleared here is the one the user sees.
+    let quarantined = state
+        .writes
+        .reconcile_quarantines(&map, unix_seconds() as i64)
+        .await
+        .map_err(detail)?;
+    let overview = seraphine_core::loot::build_overview(&transport, &map, &quarantined).await;
+    serde_json::to_value(overview).map_err(detail)
+}
+
+/// Returns the live recipes for one loot item (read-only).
+#[tauri::command]
+async fn loot_recipes(
+    state: State<'_, AppState>,
+    loot_id: String,
+) -> Result<serde_json::Value, String> {
+    let transport = seraphine_core::loot::LiveLootTransport::new(Arc::clone(&state.session));
+    let recipes = seraphine_core::loot::recipes_from_transport(&transport, &loot_id)
+        .await
+        .map_err(detail)?;
+    serde_json::to_value(recipes).map_err(detail)
+}
+
+/// Preview a craft batch without any write: validates live recipes,
+/// quarantine, phase, enabled flag and wallet, returns a locked plan hash.
+#[tauri::command]
+async fn loot_preview_craft(
+    state: State<'_, AppState>,
+    kind: String,
+    items: Vec<serde_json::Value>,
+) -> Result<serde_json::Value, String> {
+    let kind = seraphine_core::loot::BatchKind::parse(&kind).ok_or_else(|| {
+        "loot error: LOOT_INVALID_ITEM: 批次类型无效（仅支持 disenchant / upgrade）".to_string()
+    })?;
+    let specs = parse_loot_specs(&items)?;
+    if specs.is_empty() {
+        return Err("loot error: LOOT_INVALID_ITEM: 没有可预览的项目".into());
+    }
+    if specs.len() > seraphine_core::loot::MAX_BATCH_ITEMS {
+        return Err(format!(
+            "loot error: LOOT_BATCH_TOO_LARGE: 单批最多 {} 项",
+            seraphine_core::loot::MAX_BATCH_ITEMS
+        ));
+    }
+    let transport = seraphine_core::loot::LiveLootTransport::new(Arc::clone(&state.session));
+    let map = seraphine_core::loot::transport_map(&transport)
+        .await
+        .map_err(|error| format!("loot error: LOOT_STALE_STATE: {error}"))?;
+    let quarantined = state
+        .writes
+        .reconcile_quarantines(&map, unix_seconds() as i64)
+        .await
+        .map_err(detail)?;
+    let plan = seraphine_core::loot::plan_with_map(&transport, &map, kind, &specs, &quarantined)
+        .await
+        .map_err(detail)?;
+    serde_json::to_value(plan).map_err(detail)
+}
+
+/// Executes a locked craft batch. Emits `loot://progress` events and returns
+/// the batch result. Real writes only happen here (never via `write_lcu`).
+#[tauri::command]
+async fn loot_craft_batch(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    batch_id: String,
+    kind: String,
+    items: Vec<serde_json::Value>,
+    plan_hash: String,
+) -> Result<serde_json::Value, String> {
+    if plan_hash.trim().is_empty() {
+        return Err("loot error: LOOT_STALE_PREVIEW: 缺少预览校验值，请先预览并确认".into());
+    }
+    let kind = seraphine_core::loot::BatchKind::parse(&kind).ok_or_else(|| {
+        "loot error: LOOT_INVALID_ITEM: 批次类型无效（仅支持 disenchant / upgrade）".to_string()
+    })?;
+    let specs = parse_loot_specs(&items)?;
+    let progress = move |event: seraphine_core::loot::LootProgress| {
+        let _ = app.emit("loot://progress", &event);
+    };
+    let result = state
+        .writes
+        .craft_loot_batch(&batch_id, kind, &specs, Some(plan_hash.as_str()), &progress)
+        .await
+        .map_err(detail)?;
+    serde_json::to_value(result).map_err(detail)
+}
+
+/// Requests a cooperative stop (after the current item).
+#[tauri::command]
+fn loot_stop_batch(state: State<'_, AppState>, batch_id: String) -> Result<bool, String> {
+    Ok(state.writes.stop_loot_batch(&batch_id))
+}
+
+/// Parses `[{ lootId, repeat, kind? }]` into validated specs.
+fn parse_loot_specs(items: &[serde_json::Value]) -> Result<Vec<seraphine_core::loot::LootCraftSpec>, String> {
+    let mut specs = Vec::with_capacity(items.len());
+    for item in items {
+        let loot_id = item
+            .get("lootId")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| "loot error: LOOT_INVALID_ITEM: 缺少 lootId".to_string())?
+            .to_string();
+        let repeat = item
+            .get("repeat")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(1);
+        if repeat == 0 || repeat > seraphine_core::loot::MAX_ITEM_REPEAT as u64 {
+            return Err(format!(
+                "loot error: LOOT_INVALID_ITEM: 数量必须在 1..{} 之间",
+                seraphine_core::loot::MAX_ITEM_REPEAT
+            ));
+        }
+        let kind = item
+            .get("kind")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string);
+        specs.push(seraphine_core::loot::LootCraftSpec {
+            loot_id,
+            repeat: repeat as u32,
+            kind,
+        });
+    }
+    Ok(specs)
+}
+
 #[tauri::command]
 async fn asset(path: String, state: State<'_, AppState>) -> Result<String, String> {
     {
@@ -2317,6 +2458,15 @@ fn main() {
                         );
                         api.prevent_close();
                         let _ = window.hide();
+                    } else if state.writes.loot_batch_running() {
+                        // The window is the only UI; close_to_tray is off so
+                        // the close would terminate the process and interrupt
+                        // a running loot batch. Keep the window and explain.
+                        api.prevent_close();
+                        let _ = window.show();
+                        let _ = window.set_focus();
+                        startup_log("close blocked: loot batch running");
+                        let _ = window.emit("loot://exit-blocked", "战利品批次正在执行，暂不能退出；请在「战利品」页查看进度或点击「完成当前项后停止」。");
                     } else {
                         let patch = window_size_value(scale, size.width, size.height);
                         let _ = state.config.patch_blocking(patch);
@@ -2389,6 +2539,11 @@ fn main() {
             set_lock_config,
             auxiliary_read,
             aux_spectate,
+            loot_overview,
+            loot_recipes,
+            loot_preview_craft,
+            loot_craft_batch,
+            loot_stop_batch,
             write_lcu,
             aram_champion,
             aram_meta,
@@ -2779,6 +2934,18 @@ fn main() {
                             let size = window.inner_size().unwrap_or_default();
                             let patch = window_size_value(scale, size.width, size.height);
                             let _ = state.config.patch_blocking(patch);
+                        }
+                        let busy = app.state::<AppState>().writes.loot_batch_running();
+                        if busy {
+                            // A craft batch is mid-flight: refuse to exit and
+                            // tell the user where the progress is visible.
+                            startup_log("quit blocked: loot batch running");
+                            if let Some(window) = app.get_webview_window("main") {
+                                let _ = window.show();
+                                let _ = window.set_focus();
+                                let _ = window.emit("loot://exit-blocked", "战利品批次正在执行，暂不能退出；请在「战利品」页查看进度或点击「完成当前项后停止」。");
+                            }
+                            return;
                         }
                         app.exit(0);
                     }

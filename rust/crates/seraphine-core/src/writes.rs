@@ -3,6 +3,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -10,6 +11,8 @@ use seraphine_automation::write_guard::{confirm_write, validate_write};
 use seraphine_lcu::LcuClient;
 
 use crate::error::CoreError;
+use crate::loot::{self, BatchKind, LootBatchResult, LootCraftSpec, LootProgress};
+use crate::loot_service::{LootAuditEntry, LootAuditLog, QuarantineStore};
 use crate::paths::AppPaths;
 use crate::session::SessionManager;
 
@@ -17,6 +20,9 @@ const CHAMP_SELECT_SESSION: &str = "/lol-champ-select/v1/session";
 const GUARD_RETENTION_SECONDS: u64 = 30 * 24 * 3600;
 const PENDING_TIMEOUT_SECONDS: u64 = 120;
 const MAX_GUARDS: usize = 256;
+/// Backoff between readback polls after a craft whose HTTP response could not
+/// confirm the result: about 5 seconds in total, never re-POSTing.
+const LOOT_READBACK_DELAYS_MS: [u64; 6] = [150, 250, 500, 1000, 1500, 1500];
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 struct GuardRecord {
@@ -25,6 +31,10 @@ struct GuardRecord {
     #[serde(default)]
     pending: bool,
     updated_at: u64,
+    /// Present for loot craft guards: the per-item plan hash. A reused
+    /// operation id with a different plan is a conflict, never a replay.
+    #[serde(default)]
+    plan_hash: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -54,6 +64,11 @@ pub struct WriteService {
     session: Arc<SessionManager>,
     guards: Mutex<HashMap<String, GuardRecord>>,
     path: PathBuf,
+    quarantine: QuarantineStore,
+    audit: LootAuditLog,
+    loot_lock: tokio::sync::Mutex<()>,
+    loot_running: AtomicBool,
+    loot_stop: Mutex<Option<String>>,
 }
 
 impl WriteService {
@@ -78,6 +93,11 @@ impl WriteService {
             session,
             guards: Mutex::new(guards),
             path,
+            quarantine: QuarantineStore::new(&paths.state),
+            audit: LootAuditLog::new(&paths.state),
+            loot_lock: tokio::sync::Mutex::new(()),
+            loot_running: AtomicBool::new(false),
+            loot_stop: Mutex::new(None),
         }
     }
 
@@ -154,6 +174,7 @@ impl WriteService {
                 key.clone(),
                 GuardRecord {
                     request_hash: request_hash.clone(),
+                    plan_hash: None,
                     completed: false,
                     pending: true,
                     updated_at: now,
@@ -244,6 +265,18 @@ impl WriteService {
     }
 
     fn update_guard(&self, key: &str, hash: &str, completed: bool, pending: bool, now: u64) {
+        self.update_guard_full(key, hash, None, completed, pending, now);
+    }
+
+    fn update_guard_full(
+        &self,
+        key: &str,
+        hash: &str,
+        plan_hash: Option<&str>,
+        completed: bool,
+        pending: bool,
+        now: u64,
+    ) {
         let Ok(mut guards) = self.guards.lock() else {
             return;
         };
@@ -251,6 +284,7 @@ impl WriteService {
             key.to_string(),
             GuardRecord {
                 request_hash: hash.to_string(),
+                plan_hash: plan_hash.map(str::to_string),
                 completed,
                 pending,
                 updated_at: now,
@@ -259,6 +293,10 @@ impl WriteService {
         if let Err(error) = persist_locked(&self.path, &guards) {
             log::warn!("failed to persist write guard: {error}");
         }
+    }
+
+    fn clear_guard(&self, key: &str) {
+        self.remove_guard(key);
     }
 
     fn remove_guard(&self, key: &str) {
@@ -375,6 +413,11 @@ fn unix_seconds() -> u64 {
         .unwrap_or(0)
 }
 
+/// Progress callback invoked for each batch event.
+pub type LootProgressSink<'a> = &'a (dyn Fn(LootProgress) + Send + Sync);
+
+include!("loot_batch.rs");
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -427,6 +470,7 @@ mod tests {
         let now = 1_000;
         let record = |completed, pending, updated_at| GuardRecord {
             request_hash: "hash".into(),
+            plan_hash: None,
             completed,
             pending,
             updated_at,

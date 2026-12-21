@@ -22,6 +22,10 @@ pub enum CoreError {
     OutcomeUnknown(String),
     #[error("invalid state: {0}")]
     InvalidState(String),
+    /// Coded domain error for the loot flow (see `loot.rs` error constants).
+    /// The first field is the stable machine code, the second the detail.
+    #[error("loot error: {0}: {1}")]
+    Loot(String, String),
 }
 
 impl CoreError {
@@ -31,5 +35,10 @@ impl CoreError {
 
     pub fn json(error: impl std::fmt::Display) -> Self {
         Self::Config(error.to_string())
+    }
+
+    /// Builds a coded loot error.
+    pub fn loot(code: impl Into<String>, detail: impl Into<String>) -> Self {
+        Self::Loot(code.into(), detail.into())
     }
 }

@@ -20,6 +20,7 @@ export function AssetImage({
   radius = 6,
   title,
   fallbackLabel,
+  onError,
 }: {
   path?: string;
   size?: number;
@@ -29,6 +30,9 @@ export function AssetImage({
   title?: string;
   /** Rendered as a single initial when the image is missing (picker grid). */
   fallbackLabel?: string;
+  /** Called when the backend load fails (after retries), so a caller with
+   * several candidate paths can advance to the next one. */
+  onError?: () => void;
 }) {
   const [url, setUrl] = useState<string | undefined>(() =>
     path ? assetCache.getCached(path) : undefined,
@@ -47,7 +51,9 @@ export function AssetImage({
       (value) => {
         if (!disposed) setUrl(value);
       },
-      () => undefined,
+      () => {
+        if (!disposed) onError?.();
+      },
     );
     return () => {
       disposed = true;

@@ -1,0 +1,40 @@
+{
+  "clientVersion": "16.24.848.5056",
+  "server": "HN1",
+  "locale": "zh_CN",
+  "capturedAt": "2026-12-22",
+  "probedEndpoints": [
+    "/system/v1/builds",
+    "/lol-gameflow/v1/gameflow-phase",
+    "/lol-loot/v1/enabled",
+    "/lol-loot/v1/player-loot-map",
+    "/lol-loot/v1/recipes/initial-item/{lootId}",
+    "/lol-loot/v2/player-loot-map",
+    "/lol-loot/v1/loot-items",
+    "/lol-inventory/v1/wallet?currencyTypes=[...]"
+  ],
+  "notes": [
+    "gameflow-phase idle returns JSON string \"None\"",
+    "enabled returns true",
+    "upgrade recipes: 2 slots, outputs [], essence slot quantity == upgradeEssenceValue",
+    "disenchant recipes: 1 slot, outputs == [(disenchantLootName, disenchantValue)]",
+    "/fe/lol-loot/assets/ icons return 404 over LCU HTTP; /lol-game-data/assets/ASSETS/Loot/<file>.png works for currency",
+    "wallet currencyTypes requires JSON-array-encoded query; returns lol_blue_essence/lol_orange_essence matching loot map counts"
+  ],
+  "liveWriteProbe": {
+    "date": "2026-12-22",
+    "disenchant": {
+      "lootId": "CHAMPION_RENTAL_74",
+      "blueBefore": 12428,
+      "blueAfter": 13058,
+      "delta": 630
+    },
+    "upgrade": {
+      "lootId": "CHAMPION_RENTAL_60",
+      "recipe": "CHAMPION_upgrade",
+      "blueBefore": 13058,
+      "blueAfter": 11618,
+      "delta": -1440
+    }
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "CHAMPION_RENTAL_90009": {
+    "lootId": "CHAMPION_RENTAL_90009",
+    "lootName": "CHAMPION_RENTAL_90009",
+    "type": "CHAMPION_RENTAL",
+    "displayCategories": "CHAMPION",
+    "count": 1,
+    "value": 2400,
+    "isRental": true,
+    "tags": "",
+    "redeemableStatus": "ALREADY_OWNED",
+    "disenchantRecipeName": "CHAMPION_RENTAL_disenchant",
+    "disenchantLootName": "CURRENCY_champion",
+    "disenchantValue": 960,
+    "upgradeLootName": "CHAMPION_90009",
+    "upgradeEssenceName": "CURRENCY_champion",
+    "upgradeEssenceValue": 1440,
+    "tilePath": "",
+    "splashPath": ""
+  }
+}

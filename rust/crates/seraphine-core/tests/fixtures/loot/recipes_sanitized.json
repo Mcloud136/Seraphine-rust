@@ -1,0 +1,316 @@
+{
+  "champion_rental_90001": [
+    {
+      "contextMenuText": "",
+      "crafterName": "reroll",
+      "description": "",
+      "displayCategories": "CHAMPION",
+      "hasVisibleLootOdds": false,
+      "imagePath": "",
+      "introVideoPath": "",
+      "loopVideoPath": "",
+      "lootMilestoneIds": [],
+      "metadata": {
+        "bonusDescriptions": [],
+        "guaranteedDescriptions": [],
+        "tooltipsDisabled": false
+      },
+      "outputs": [],
+      "outroVideoPath": "",
+      "recipeName": "CHAMPION_reroll",
+      "requirementText": "",
+      "singleOpen": false,
+      "slots": [
+        {
+          "lootIds": [
+            "CHAMPION_RENTAL_90001",
+            "CHAMPION_RENTAL_90001",
+            "CHAMPION_RENTAL_90001",
+            "CHAMPION_RENTAL_90001",
+            "CHAMPION_RENTAL_90001"
+          ],
+          "quantity": 1,
+          "slotNumber": 0,
+          "tags": ""
+        },
+        {
+          "lootIds": [
+            "CHAMPION_RENTAL_90001",
+            "CHAMPION_RENTAL_90001",
+            "CHAMPION_RENTAL_90001",
+            "CHAMPION_RENTAL_90001",
+            "CHAMPION_RENTAL_90001"
+          ],
+          "quantity": 1,
+          "slotNumber": 1,
+          "tags": ""
+        },
+        {
+          "lootIds": [
+            "CHAMPION_RENTAL_90001",
+            "CHAMPION_RENTAL_90001",
+            "CHAMPION_RENTAL_90001",
+            "CHAMPION_RENTAL_90001",
+            "CHAMPION_RENTAL_90001"
+          ],
+          "quantity": 1,
+          "slotNumber": 2,
+          "tags": ""
+        }
+      ],
+      "type": "REROLL"
+    },
+    {
+      "contextMenuText": "",
+      "crafterName": "disenchant",
+      "description": "",
+      "displayCategories": "CHAMPION",
+      "hasVisibleLootOdds": false,
+      "imagePath": "",
+      "introVideoPath": "",
+      "loopVideoPath": "",
+      "lootMilestoneIds": [],
+      "metadata": {
+        "bonusDescriptions": [],
+        "guaranteedDescriptions": [],
+        "tooltipsDisabled": false
+      },
+      "outputs": [
+        {
+          "lootName": "CURRENCY_champion",
+          "quantity": 960
+        }
+      ],
+      "outroVideoPath": "",
+      "recipeName": "CHAMPION_RENTAL_disenchant",
+      "requirementText": "",
+      "singleOpen": false,
+      "slots": [
+        {
+          "lootIds": [
+            "CHAMPION_RENTAL_90001"
+          ],
+          "quantity": 1,
+          "slotNumber": 0,
+          "tags": ""
+        }
+      ],
+      "type": "DISENCHANT"
+    },
+    {
+      "contextMenuText": "",
+      "crafterName": "upgrade_large",
+      "description": "",
+      "displayCategories": "CHAMPION",
+      "hasVisibleLootOdds": false,
+      "imagePath": "",
+      "introVideoPath": "",
+      "loopVideoPath": "",
+      "lootMilestoneIds": [],
+      "metadata": {
+        "bonusDescriptions": [],
+        "guaranteedDescriptions": [],
+        "tooltipsDisabled": false
+      },
+      "outputs": [],
+      "outroVideoPath": "",
+      "recipeName": "CHAMPION_upgrade",
+      "requirementText": "",
+      "singleOpen": false,
+      "slots": [
+        {
+          "lootIds": [
+            "CHAMPION_RENTAL_90001"
+          ],
+          "quantity": 1,
+          "slotNumber": 0,
+          "tags": ""
+        },
+        {
+          "lootIds": [
+            "CURRENCY_champion"
+          ],
+          "quantity": 1440,
+          "slotNumber": 1,
+          "tags": ""
+        }
+      ],
+      "type": "UPGRADE"
+    }
+  ],
+  "skin_rental_90003": [
+    {
+      "contextMenuText": "",
+      "crafterName": "upgrade_large",
+      "description": "",
+      "displayCategories": "SKIN",
+      "hasVisibleLootOdds": false,
+      "imagePath": "",
+      "introVideoPath": "",
+      "loopVideoPath": "",
+      "lootMilestoneIds": [],
+      "metadata": {
+        "bonusDescriptions": [],
+        "guaranteedDescriptions": [],
+        "tooltipsDisabled": false
+      },
+      "outputs": [],
+      "outroVideoPath": "",
+      "recipeName": "SKIN_upgrade",
+      "requirementText": "",
+      "singleOpen": false,
+      "slots": [
+        {
+          "lootIds": [
+            "CHAMPION_SKIN_RENTAL_90003"
+          ],
+          "quantity": 1,
+          "slotNumber": 0,
+          "tags": "ADC,Marksman,Piltover,T3"
+        },
+        {
+          "lootIds": [
+            "CURRENCY_cosmetic"
+          ],
+          "quantity": 3550,
+          "slotNumber": 1,
+          "tags": ""
+        }
+      ],
+      "type": "UPGRADE"
+    },
+    {
+      "contextMenuText": "",
+      "crafterName": "reroll",
+      "description": "",
+      "displayCategories": "SKIN",
+      "hasVisibleLootOdds": false,
+      "imagePath": "",
+      "introVideoPath": "",
+      "loopVideoPath": "",
+      "lootMilestoneIds": [],
+      "metadata": {
+        "bonusDescriptions": [],
+        "guaranteedDescriptions": [],
+        "tooltipsDisabled": false
+      },
+      "outputs": [],
+      "outroVideoPath": "",
+      "recipeName": "SKIN_reroll",
+      "requirementText": "",
+      "singleOpen": false,
+      "slots": [
+        {
+          "lootIds": [
+            "CHAMPION_SKIN_RENTAL_90003",
+            "CHAMPION_SKIN_RENTAL_90003",
+            "CHAMPION_SKIN_RENTAL_90003"
+          ],
+          "quantity": 1,
+          "slotNumber": 0,
+          "tags": "ADC,Marksman,SupportRole,Piltover,Support,T3,Demacia,T4,Mage,Mid,Noxus,rarity4"
+        },
+        {
+          "lootIds": [
+            "CHAMPION_SKIN_RENTAL_90003",
+            "CHAMPION_SKIN_RENTAL_90003",
+            "CHAMPION_SKIN_RENTAL_90003"
+          ],
+          "quantity": 1,
+          "slotNumber": 1,
+          "tags": "ADC,Marksman,SupportRole,Piltover,Support,T3,Demacia,T4,Mage,Mid,Noxus,rarity4"
+        },
+        {
+          "lootIds": [
+            "CHAMPION_SKIN_RENTAL_90003",
+            "CHAMPION_SKIN_RENTAL_90003",
+            "CHAMPION_SKIN_RENTAL_90003"
+          ],
+          "quantity": 1,
+          "slotNumber": 2,
+          "tags": "ADC,Marksman,SupportRole,Piltover,Support,T3,Demacia,T4,Mage,Mid,Noxus,rarity4"
+        }
+      ],
+      "type": "REROLL"
+    },
+    {
+      "contextMenuText": "",
+      "crafterName": "disenchant",
+      "description": "",
+      "displayCategories": "SKIN",
+      "hasVisibleLootOdds": false,
+      "imagePath": "",
+      "introVideoPath": "",
+      "loopVideoPath": "",
+      "lootMilestoneIds": [],
+      "metadata": {
+        "bonusDescriptions": [],
+        "guaranteedDescriptions": [],
+        "tooltipsDisabled": false
+      },
+      "outputs": [
+        {
+          "lootName": "CURRENCY_cosmetic",
+          "quantity": 900
+        }
+      ],
+      "outroVideoPath": "",
+      "recipeName": "SKIN_RENTAL_disenchant",
+      "requirementText": "",
+      "singleOpen": false,
+      "slots": [
+        {
+          "lootIds": [
+            "CHAMPION_SKIN_RENTAL_90003"
+          ],
+          "quantity": 1,
+          "slotNumber": 0,
+          "tags": "ADC,Marksman,Piltover,T3"
+        }
+      ],
+      "type": "DISENCHANT"
+    }
+  ],
+  "chest_sample": [
+    {
+      "contextMenuText": "",
+      "crafterName": "open_cm",
+      "description": "",
+      "displayCategories": "CHEST",
+      "hasVisibleLootOdds": false,
+      "imagePath": "",
+      "introVideoPath": "",
+      "loopVideoPath": "",
+      "lootMilestoneIds": [],
+      "metadata": {
+        "bonusDescriptions": [],
+        "guaranteedDescriptions": [],
+        "tooltipsDisabled": false
+      },
+      "outputs": [],
+      "outroVideoPath": "",
+      "recipeName": "CHEST_sample_OPEN",
+      "requirementText": "",
+      "singleOpen": false,
+      "slots": [
+        {
+          "lootIds": [
+            "CHEST_sample"
+          ],
+          "quantity": 1,
+          "slotNumber": 0,
+          "tags": ""
+        },
+        {
+          "lootIds": [
+            "MATERIAL_key"
+          ],
+          "quantity": 1,
+          "slotNumber": 1,
+          "tags": ""
+        }
+      ],
+      "type": "OPEN"
+    }
+  ]
+}

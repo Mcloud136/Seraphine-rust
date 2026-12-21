@@ -1,0 +1,22 @@
+[
+  {
+    "recipeName": "../../../lol-lobby/v2/play-again",
+    "type": "DISENCHANT",
+    "slots": [
+      {
+        "lootIds": [
+          "CHAMPION_RENTAL_90001"
+        ],
+        "quantity": 1,
+        "slotNumber": 0,
+        "tags": ""
+      }
+    ],
+    "outputs": [
+      {
+        "lootName": "CURRENCY_champion",
+        "quantity": 960
+      }
+    ]
+  }
+]
