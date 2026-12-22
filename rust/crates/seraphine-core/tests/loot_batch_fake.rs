@@ -81,7 +81,7 @@ impl LootTransport for FakeTransport {
             let key = match loot_id {
                 "CHAMPION_RENTAL_90001" => "champion_rental_90001",
                 "CHAMPION_SKIN_RENTAL_90003" => "skin_rental_90003",
-                "CHEST_sample" => "chest_sample",
+                "CHEST_sample" | "CHEST_live_1" => "chest_sample",
                 _ => loot_id,
             };
             return Ok(state.recipes[key].clone());
@@ -417,7 +417,7 @@ async fn batch_validation_rejects_duplicates_and_mixed_kinds() {
             &[LootCraftSpec {
                 loot_id: "CHAMPION_RENTAL_90001".into(),
                 repeat: 1,
-                kind: Some("upgrade".into()),
+                kind: Some("open".into()),
             }],
             None,
             &progress,

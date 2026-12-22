@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   WALLET_META,
   batchKindLabel,
+  compareValue,
   currencyLabel,
+  filterShardIds,
   knownLootName,
   lootTypeLabel,
   progressStateLabel,
@@ -33,7 +35,6 @@ describe("loot localization", () => {
     expect(progressStateLabel("completed")).toBe("已完成");
     expect(progressStateLabel("unknown")).toBe("结果未知");
     expect(batchKindLabel("disenchant")).toBe("分解");
-    expect(batchKindLabel("upgrade")).toBe("升级");
     expect(batchKindLabel("open")).toBe("开启");
     expect(batchKindLabel("reroll")).toBe("三合一");
   });
@@ -43,14 +44,79 @@ describe("loot localization", () => {
       "CURRENCY_champion",
       "CURRENCY_cosmetic",
       "CURRENCY_mythic",
+      "MATERIAL_key",
     ]);
     expect(WALLET_META.map((entry) => entry.label)).toEqual([
       "蓝色精萃",
       "橙色精萃",
       "神话精萃",
+      "海克斯科技钥匙",
     ]);
     for (const entry of WALLET_META) {
       expect(entry.fallbackIcon).toMatch(/^\/lol-game-data\/assets\/ASSETS\/Loot\/.+\.png$/);
     }
+  });
+});
+
+describe("loot value and type filter", () => {
+  const items = [
+    { lootId: "H_LOW", type: "CHAMPION_RENTAL", value: 450, count: 1, disenchantEligible: true },
+    { lootId: "H_MID", type: "CHAMPION_RENTAL", value: 1500, count: 2, disenchantEligible: true },
+    { lootId: "H_HIGH", type: "CHAMPION_RENTAL", value: 3150, count: 1, disenchantEligible: true },
+    { lootId: "S_LOW", type: "SKIN_RENTAL", value: 900, count: 1, disenchantEligible: true },
+    { lootId: "S_MID", type: "SKIN_RENTAL", value: 1500, count: 1, disenchantEligible: true },
+    { lootId: "S_HIGH", type: "SKIN_RENTAL", value: 6900, count: 1, disenchantEligible: true },
+    { lootId: "PERM", type: "CHAMPION", value: 3150, count: 1, disenchantEligible: false },
+    { lootId: "LOCKED", type: "CHAMPION_RENTAL", value: 2400, count: 1, disenchantEligible: true },
+  ];
+
+  it("uses inclusive value comparisons", () => {
+    expect(compareValue(1500, 1500, "ge")).toBe(true);
+    expect(compareValue(1500, 1500, "le")).toBe(true);
+    expect(compareValue(1499, 1500, "ge")).toBe(false);
+    expect(compareValue(1501, 1500, "le")).toBe(false);
+  });
+
+  it("filters shards by value and type together", () => {
+    const none = new Set<string>();
+    expect(filterShardIds(items, 1500, "ge", false, false, none)).toEqual([
+      "H_MID",
+      "S_MID",
+      "LOCKED",
+      "H_HIGH",
+      "S_HIGH",
+    ]);
+    expect(filterShardIds(items, 1500, "ge", true, false, none)).toEqual([
+      "H_MID",
+      "LOCKED",
+      "H_HIGH",
+    ]);
+    expect(filterShardIds(items, 1500, "ge", false, true, none)).toEqual([
+      "S_MID",
+      "S_HIGH",
+    ]);
+    expect(filterShardIds(items, 1500, "le", true, true, none)).toEqual([
+      "H_LOW",
+      "S_LOW",
+      "H_MID",
+      "S_MID",
+    ]);
+    expect(filterShardIds(items, 1500, "le", false, true, none)).toEqual([
+      "S_LOW",
+      "S_MID",
+    ]);
+  });
+
+  it("excludes quarantined items and respects the limit", () => {
+    const quarantined = new Set(["H_MID"]);
+    expect(filterShardIds(items, 1500, "ge", true, false, quarantined)).toEqual([
+      "LOCKED",
+      "H_HIGH",
+    ]);
+    expect(filterShardIds(items, 0, "ge", false, false, new Set(), 3)).toEqual([
+      "H_LOW",
+      "S_LOW",
+      "H_MID",
+    ]);
   });
 });

@@ -4,6 +4,7 @@ export interface LootWallet {
   champion: number;
   cosmetic: number;
   mythic: number;
+  key: number;
 }
 
 export interface LootItemView {
@@ -26,16 +27,11 @@ export interface LootItemView {
   disenchantRecipeName: string;
   disenchantLootName: string;
   disenchantValue: number;
-  upgradeLootName: string;
-  upgradeEssenceName: string;
-  upgradeEssenceValue: number;
   storeItemId: number;
   expiryTime: number;
   rentalSeconds: number;
   disenchantEligible: boolean;
   disenchantReasons: string[];
-  upgradeEligible: boolean;
-  upgradeReasons: string[];
   openEligible: boolean;
   openRecipeName: string;
   rerollEligible: boolean;

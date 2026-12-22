@@ -320,6 +320,7 @@ mod tests {
                 champion: 12000,
                 cosmetic: 500,
                 mythic: 0,
+                key: 0,
             },
             plan_hash: "hash".into(),
             operation_id: "loot:b:abc".into(),

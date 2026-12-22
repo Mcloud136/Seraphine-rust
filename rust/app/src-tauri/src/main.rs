@@ -2082,7 +2082,7 @@ async fn loot_preview_craft(
     items: Vec<serde_json::Value>,
 ) -> Result<serde_json::Value, String> {
     let kind = seraphine_core::loot::BatchKind::parse(&kind).ok_or_else(|| {
-        "loot error: LOOT_INVALID_ITEM: 批次类型无效（仅支持 disenchant / upgrade）".to_string()
+        "loot error: LOOT_INVALID_ITEM: 批次类型无效（仅支持 disenchant / open / reroll）".to_string()
     })?;
     let specs = parse_loot_specs(&items)?;
     if specs.is_empty() {
@@ -2124,7 +2124,7 @@ async fn loot_craft_batch(
         return Err("loot error: LOOT_STALE_PREVIEW: 缺少预览校验值，请先预览并确认".into());
     }
     let kind = seraphine_core::loot::BatchKind::parse(&kind).ok_or_else(|| {
-        "loot error: LOOT_INVALID_ITEM: 批次类型无效（仅支持 disenchant / upgrade）".to_string()
+        "loot error: LOOT_INVALID_ITEM: 批次类型无效（仅支持 disenchant / open / reroll）".to_string()
     })?;
     let specs = parse_loot_specs(&items)?;
     let progress = move |event: seraphine_core::loot::LootProgress| {

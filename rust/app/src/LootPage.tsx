@@ -25,11 +25,13 @@ import { AssetImage } from "./AssetImage";
 import {
   WALLET_META,
   currencyLabel,
+  filterShardIds,
   firstIconPath,
   knownLootName,
   lootTypeLabel,
   progressStateLabel,
   recipeTypeLabel,
+  type ValueDirection,
 } from "./lootHelpers";
 import { friendlyError } from "./errors";
 import type {
@@ -46,7 +48,7 @@ import type {
 } from "./lootTypes";
 
 type FilterKey = "all" | "shard" | "actionable" | "material" | "permanent" | "owned";
-type BatchKind = "disenchant" | "upgrade" | "open" | "reroll";
+type BatchKind = "disenchant" | "open" | "reroll";
 
 const MAX_BATCH_ITEMS = 50;
 const MAX_ITEM_REPEAT = 50;
@@ -74,10 +76,7 @@ const PERMANENT_TYPES = new Set([
 
 function isActionable(item: LootItemView): boolean {
   return (
-    item.disenchantEligible ||
-    item.upgradeEligible ||
-    item.openEligible ||
-    item.rerollEligible
+    item.disenchantEligible || item.openEligible || item.rerollEligible
   );
 }
 
@@ -156,9 +155,9 @@ function itemShortName(item: LootItemView): string {
   return item.name || knownLootName(item.lootId) || lootTypeLabel(item.type);
 }
 
-/** Currencies are shown in the wallet strip above the list, not as cards. */
+/** Currencies and keys are shown in the wallet strip above the list. */
 function isListedItem(item: LootItemView): boolean {
-  return item.type !== "CURRENCY";
+  return item.type !== "CURRENCY" && item.lootId !== "MATERIAL_key";
 }
 
 function isOwnedSuggestion(item: LootItemView): boolean {
@@ -194,9 +193,11 @@ export default function LootPage({
   const [recipes, setRecipes] = useState<Record<string, LootRecipes | null>>({});
   const [iconIndex, setIconIndex] = useState<Record<string, number>>({});
   const [recipesOpen, setRecipesOpen] = useState<Record<string, boolean>>({});
-  const [thresholdLow, setThresholdLow] = useState(450);
-  const [thresholdHigh, setThresholdHigh] = useState(1500);
-  const [recommendHint, setRecommendHint] = useState("");
+  const [valueThreshold, setValueThreshold] = useState<number>(1500);
+  const [valueDirection, setValueDirection] = useState<ValueDirection>("ge");
+  const [filterHero, setFilterHero] = useState(false);
+  const [filterSkin, setFilterSkin] = useState(false);
+  const [filterHint, setFilterHint] = useState("");
   const executing = useRef(false);
   const [dialog, setDialog] = useState<{
     kind: BatchKind;
@@ -261,7 +262,6 @@ export default function LootPage({
   const selectedIds = Object.keys(selected);
   const itemById = (id: string) => items.find((entry) => entry.lootId === id);
   const disenchantSelected = selectedIds.some((id) => itemById(id)?.disenchantEligible);
-  const upgradeSelected = selectedIds.some((id) => itemById(id)?.upgradeEligible);
   const openSelected = selectedIds
     .map((id) => itemById(id))
     .filter((item): item is LootItemView => Boolean(item?.openEligible));
@@ -373,25 +373,33 @@ export default function LootPage({
       if (!item) continue;
       if (kind === "disenchant" && item.disenchantEligible) {
         specs.push({ lootId: item.lootId, repeat: Math.min(item.count, selected[id] ?? 1) });
-      } else if (kind === "upgrade" && item.upgradeEligible) {
-        specs.push({ lootId: item.lootId, repeat: 1 });
       } else if (kind === "open" && item.openEligible) {
         specs.push({ lootId: item.lootId, repeat: 1 });
       }
     }
     if (kind === "reroll") {
-      // Reroll consumes exactly three shards per craft: pick the smallest
-      // reroll-eligible selection, grouped by shard family in threes.
-      const eligible = selectedIds
+      // Reroll consumes exactly three shards of the same family per craft:
+      // group the selected reroll-eligible shards by type and keep complete
+      // groups of three (cheapest first).
+      const families = new Map<string, LootItemView[]>();
+      for (const item of selectedIds
         .map((id) => itemById(id))
-        .filter((item): item is LootItemView => Boolean(item?.rerollEligible))
-        .sort((a, b) => a.value - b.value || a.lootId.localeCompare(b.lootId));
-      const usable = eligible.slice(0, eligible.length - (eligible.length % 3));
-      for (const item of usable) {
-        specs.push({ lootId: item.lootId, repeat: 1 });
+        .filter((item): item is LootItemView => Boolean(item?.rerollEligible))) {
+        const list = families.get(item.type) ?? [];
+        list.push(item);
+        families.set(item.type, list);
+      }
+      for (const list of families.values()) {
+        const sorted = list.sort(
+          (a, b) => a.value - b.value || a.lootId.localeCompare(b.lootId),
+        );
+        const usable = sorted.slice(0, sorted.length - (sorted.length % 3));
+        for (const item of usable) {
+          specs.push({ lootId: item.lootId, repeat: 1 });
+        }
       }
       if (specs.length === 0) {
-        setError("三合一需要至少选中 3 个可重随碎片。");
+        setError("三合一需要至少选中 3 个同类型的可重随碎片。");
         return;
       }
     }
@@ -409,36 +417,36 @@ export default function LootPage({
   };
 
   /**
-   * User-driven recommendation by value, split by action: "upgrade" marks
-   * cheap upgradeable shards (value <= the low threshold), "disenchant" marks
-   * expensive disenchantable shards (value >= the high threshold). Each
-   * button replaces the selection with only its own action's items so one
-   * click never selects both actions at once; the user reviews and can adjust
-   * before opening the preview.
+   * Applies the value + type filter to the selection. The value condition
+   * uses an inclusive comparison (>= or <=) and the hero/skin checkboxes are
+   * applied on top of it; when neither type is checked both shard families
+   * are included. Only disenchant-eligible shards participate (permanent
+   * champions/skins are never auto-selected). The same selection feeds the
+   * disenchant preview and the 三合一 grouping.
    */
-  const applyRecommendation = (action: "upgrade" | "disenchant") => {
+  const applyFilter = (
+    direction: ValueDirection = valueDirection,
+    hero: boolean = filterHero,
+    skin: boolean = filterSkin,
+  ) => {
+    const threshold = Math.max(0, Math.floor(valueThreshold));
+    const active = new Set(overview?.quarantined ?? []);
+    const ids = filterShardIds(items, threshold, direction, hero, skin, active);
     const next: Record<string, number> = {};
-    const low = Math.max(0, Math.floor(thresholdLow));
-    const high = Math.max(0, Math.floor(thresholdHigh));
-    for (const item of items) {
-      if (item.count <= 0 || quarantined.has(item.lootId)) continue;
-      if (Object.keys(next).length >= MAX_BATCH_ITEMS) break;
-      if (action === "upgrade" && item.upgradeEligible && item.value <= low) {
-        next[item.lootId] = 1;
-      } else if (
-        action === "disenchant" &&
-        item.disenchantEligible &&
-        item.value >= high
-      ) {
-        next[item.lootId] = 1;
-      }
+    for (const id of ids) {
+      next[id] = 1;
     }
     setSelected(next);
-    setRecommendHint(
-      action === "upgrade"
-        ? `已勾选价值 ≤ ${low} 的可升级碎片（仅升级），可自行增减后预览确认。`
-        : `已勾选价值 ≥ ${high} 的可分解碎片（仅分解），可自行增减后预览确认。`,
+    const op = direction === "ge" ? "≥" : "≤";
+    const scope = !hero && !skin ? "英雄与皮肤碎片" : [hero ? "英雄碎片" : "", skin ? "皮肤碎片" : ""].filter(Boolean).join("、");
+    setFilterHint(
+      `已勾选价值 ${op} ${threshold} 的${scope}（${ids.length} 项），可自行增减后预览确认。`,
     );
+  };
+
+  const chooseDirection = (direction: ValueDirection) => {
+    setValueDirection(direction);
+    applyFilter(direction, filterHero, filterSkin);
   };
 
   const closeDialog = () => {
@@ -539,7 +547,7 @@ export default function LootPage({
       });
   };
 
-  const wallet: LootWallet = overview?.wallet ?? { champion: 0, cosmetic: 0, mythic: 0 };
+  const wallet: LootWallet = overview?.wallet ?? { champion: 0, cosmetic: 0, mythic: 0, key: 0 };
   const quarantined = new Set(overview?.quarantined ?? []);
 
   return (
@@ -598,7 +606,9 @@ export default function LootPage({
                 ? wallet.champion
                 : entry.lootId === "CURRENCY_cosmetic"
                   ? wallet.cosmetic
-                  : wallet.mythic;
+                  : entry.lootId === "MATERIAL_key"
+                    ? wallet.key
+                    : wallet.mythic;
             return (
               <div key={entry.lootId} className={styles.walletCard} title={entry.label}>
                 <AssetImage
@@ -614,17 +624,6 @@ export default function LootPage({
               </div>
             );
           })}
-          <div className={styles.walletCard}>
-            <div className={styles.walletText}>
-              <Caption1 className={styles.meta}>阶段</Caption1>
-              <strong>
-                {overview.phase ??
-                  (overview.warnings.some((warning) => warning.includes("阶段"))
-                    ? "未知（可能受限）"
-                    : "空闲")}
-              </strong>
-            </div>
-          </div>
         </div>
       )}
 
@@ -649,45 +648,50 @@ export default function LootPage({
       </div>
 
       <div className={styles.toolbar}>
-        <Caption1 className={styles.meta}>推荐升级：价值 ≤</Caption1>
+        <Caption1 className={styles.meta}>按价值筛选：</Caption1>
+        <Button
+          size="small"
+          appearance={valueDirection === "ge" ? "primary" : "secondary"}
+          onClick={() => chooseDirection("ge")}
+        >
+          大于等于
+        </Button>
+        <Button
+          size="small"
+          appearance={valueDirection === "le" ? "primary" : "secondary"}
+          onClick={() => chooseDirection("le")}
+        >
+          小于等于
+        </Button>
         <span className="lootQuantityInput">
           <Input
             size="small"
             type="number"
             min={0}
-            value={String(thresholdLow)}
-            onChange={(_, data) => setThresholdLow(Number(data.value) || 0)}
-            style={{ width: "96px" }}
-            contentBefore="升级"
+            value={String(valueThreshold)}
+            onChange={(_, data) => setValueThreshold(Number(data.value) || 0)}
+            style={{ width: "110px" }}
           />
         </span>
-        <Caption1 className={styles.meta}>推荐分解：价值 ≥</Caption1>
-        <span className="lootQuantityInput">
-          <Input
-            size="small"
-            type="number"
-            min={0}
-            value={String(thresholdHigh)}
-            onChange={(_, data) => setThresholdHigh(Number(data.value) || 0)}
-            style={{ width: "96px" }}
-            contentBefore="分解"
-          />
-        </span>
-        <Button
-          size="small"
-          appearance="secondary"
-          onClick={() => applyRecommendation("upgrade")}
-        >
-          勾选可升级
-        </Button>
-        <Button
-          size="small"
-          appearance="secondary"
-          onClick={() => applyRecommendation("disenchant")}
-        >
-          勾选可分解
-        </Button>
-        {recommendHint && <Caption1 className={styles.meta}>{recommendHint}</Caption1>}
+        <Checkbox
+          checked={filterHero}
+          onChange={(_, data) => {
+            const next = data.checked === true;
+            setFilterHero(next);
+            applyFilter(valueDirection, next, filterSkin);
+          }}
+          label="英雄碎片"
+        />
+        <Checkbox
+          checked={filterSkin}
+          onChange={(_, data) => {
+            const next = data.checked === true;
+            setFilterSkin(next);
+            applyFilter(valueDirection, filterHero, next);
+          }}
+          label="皮肤碎片"
+        />
+        {filterHint && <Caption1 className={styles.meta}>{filterHint}</Caption1>}
       </div>
 
       <div className={styles.toolbar}>
@@ -697,13 +701,6 @@ export default function LootPage({
           onClick={() => openDialog("disenchant")}
         >
           分解所选（{selectedIds.filter((id) => itemById(id)?.disenchantEligible).length} 项）
-        </Button>
-        <Button
-          size="small"
-          disabled={!upgradeSelected}
-          onClick={() => openDialog("upgrade")}
-        >
-          升级所选
         </Button>
         <Button
           size="small"
@@ -739,7 +736,7 @@ export default function LootPage({
           </Button>
         )}
         <Caption1 className={styles.meta}>
-          切换筛选不会改变已勾选项目；升级、分解、开启与三合一分开执行，同一批次只包含同一种操作。
+          切换筛选不会改变已勾选项目；分解、三合一与开启分开执行，同一批次只包含同一种操作。
         </Caption1>
       </div>
 
@@ -753,21 +750,13 @@ export default function LootPage({
           if (item.disenchantEligible) {
             actions.push(`分解 +${item.disenchantValue} ${currencyLabel(item.disenchantLootName)}`);
           }
-          if (item.upgradeEligible) {
-            actions.push(
-              `升级（${item.upgradeEssenceValue} ${currencyLabel(item.upgradeEssenceName)}）`,
-            );
-          }
           if (item.openEligible) {
             actions.push("可开启");
           }
           if (item.rerollEligible) {
             actions.push("可三合一");
           }
-          const unavailableReasons = [
-            ...(item.disenchantEligible ? [] : item.disenchantReasons),
-            ...(item.upgradeEligible ? [] : item.upgradeReasons),
-          ];
+          const unavailableReasons = item.disenchantEligible ? [] : item.disenchantReasons;
           return (
             <div key={item.lootId} className={styles.card}>
               <AssetImage
@@ -851,11 +840,9 @@ export default function LootPage({
                             ? `：可用（${
                                 recipe.supportedKind === "disenchant"
                                   ? "分解"
-                                  : recipe.supportedKind === "upgrade"
-                                    ? "升级"
-                                    : recipe.supportedKind === "open"
-                                      ? "开启"
-                                      : "三合一"
+                                  : recipe.supportedKind === "open"
+                                    ? "开启"
+                                    : "三合一"
                               }）`
                             : `：${recipe.reasons[0] ?? "请在客户端操作"}`}
                         </Caption1>
@@ -884,11 +871,9 @@ export default function LootPage({
               <DialogTitle>
                 {dialog.kind === "disenchant"
                   ? "批量分解预览"
-                  : dialog.kind === "upgrade"
-                    ? "批量升级预览"
-                    : dialog.kind === "open"
-                      ? "开启预览"
-                      : "三合一预览"}
+                  : dialog.kind === "open"
+                    ? "开启预览"
+                    : "三合一预览"}
               </DialogTitle>
               <DialogContent>
                 {dialog.loading && <Spinner label="正在核对实时库存与配方…" />}

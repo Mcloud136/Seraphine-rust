@@ -7,18 +7,15 @@
 //!
 //! * **Profile D (disenchant)**: one slot holding the shard, `outputs` exactly
 //!   `[(disenchantLootName, disenchantValue)]` from the player's loot entry.
-//! * **Profile U (upgrade)**: two slots — the shard and the essence currency —
-//!   where the essence slot quantity equals `upgradeEssenceValue` and the
-//!   recipe display category is the item's `displayCategories`. The client
-//!   exposes the permanent result as `playerLoot.upgradeLootName`; the recipe
-//!   itself carries no `outputs`. Only one shard per request (repeat=1): the
-//!   live client answers repeat>1 on upgrades with HTTP 500.
 //! * **Profile O (open)**: `type == OPEN`, one slot holding the chest itself
 //!   with quantity 1, singleOpen false. Used for one-click chest opening.
 //! * **Profile R (reroll)**: `type == REROLL`, whitelisted
 //!   `CHAMPION_reroll` / `SKIN_reroll`, three slots of quantity 1; the craft
 //!   body lists the three selected shard ids in slot order (three shards in,
 //!   one random permanent out).
+//!
+//! Upgrades are deliberately not supported: the permanent-result UPGRADE
+//! profile has been removed from both the planner and the batch engine.
 //!
 //! Everything in this module except `fetch_*` and `overview`/`recipes` is a
 //! pure function so the write path can reuse the same validation.
@@ -62,10 +59,6 @@ pub const QUARANTINE_TTL_SECONDS: i64 = 300;
 pub const ASSET_PREFIX_GAME_DATA: &str = "/lol-game-data/assets/";
 pub const ASSET_PREFIX_LOOT_ICONS: &str = "/fe/lol-loot/assets/";
 
-/// Upgrade recipe names confirmed against the live client (step-0 probe):
-/// two slots (shard + essence), type UPGRADE, outputs []. Other recipe names
-/// stay read-only until separately verified and whitelisted here.
-const UPGRADE_RECIPE_NAMES: [&str; 2] = ["CHAMPION_upgrade", "SKIN_upgrade"];
 /// Reroll recipes confirmed against the live client: type REROLL, three slots
 /// of quantity 1, outputs [].
 const REROLL_RECIPE_NAMES: [&str; 2] = ["CHAMPION_reroll", "SKIN_reroll"];
@@ -113,6 +106,9 @@ pub struct LootWallet {
     pub champion: u64,
     pub cosmetic: u64,
     pub mythic: u64,
+    /// Hextech keys shown in the wallet strip instead of the phase card.
+    #[serde(default)]
+    pub key: u64,
 }
 
 impl LootWallet {
@@ -127,6 +123,7 @@ impl LootWallet {
             champion: read(ESSENCE_CURRENCY_CHAMPION),
             cosmetic: read(ESSENCE_CURRENCY_COSMETIC),
             mythic: read(ESSENCE_CURRENCY_MYTHIC),
+            key: read("MATERIAL_key"),
         }
     }
 
@@ -168,9 +165,6 @@ pub struct LootItemView {
     pub disenchant_recipe_name: String,
     pub disenchant_loot_name: String,
     pub disenchant_value: u64,
-    pub upgrade_loot_name: String,
-    pub upgrade_essence_name: String,
-    pub upgrade_essence_value: u64,
     pub store_item_id: i64,
     pub expiry_time: i64,
     pub rental_seconds: i64,
@@ -178,10 +172,6 @@ pub struct LootItemView {
     /// will be confirmed against the live recipe during preview/execute.
     pub disenchant_eligible: bool,
     pub disenchant_reasons: Vec<String>,
-    /// Upgrade profile can be built from the loot entry and will be confirmed
-    /// against the live recipe during preview/execute.
-    pub upgrade_eligible: bool,
-    pub upgrade_reasons: Vec<String>,
     /// OPEN recipe detected during the overview read (single-slot chest).
     #[serde(default)]
     pub open_eligible: bool,
@@ -231,7 +221,7 @@ pub struct RecipeView {
     pub display_categories: String,
     pub slots: Vec<RecipeSlotView>,
     pub outputs: Vec<RecipeOutputView>,
-    /// `disenchant` / `upgrade` / `unsupported` / `read_only`
+    /// `disenchant` / `open` / `reroll` / `unsupported` / `read_only`
     pub supported_kind: String,
     pub supported: bool,
     pub reasons: Vec<String>,
@@ -259,7 +249,6 @@ pub struct LootRecipes {
 #[serde(rename_all = "camelCase")]
 pub enum BatchKind {
     Disenchant,
-    Upgrade,
     Open,
     Reroll,
 }
@@ -268,7 +257,6 @@ impl BatchKind {
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::Disenchant => "disenchant",
-            Self::Upgrade => "upgrade",
             Self::Open => "open",
             Self::Reroll => "reroll",
         }
@@ -277,7 +265,6 @@ impl BatchKind {
     pub fn parse(value: &str) -> Option<Self> {
         match value {
             "disenchant" | "Disenchant" => Some(Self::Disenchant),
-            "upgrade" | "Upgrade" => Some(Self::Upgrade),
             "open" | "Open" => Some(Self::Open),
             "reroll" | "Reroll" => Some(Self::Reroll),
             _ => None,
@@ -334,8 +321,8 @@ pub struct PlanItem {
     /// Per-item plan hash included in the guard record and the batch hash.
     pub item_hash: String,
     /// Craft request body: the loot ids of the recipe slots in slot order
-    /// (disenchant: `[lootId]`; upgrade: `[lootId, essenceLootName]`), which
-    /// is what the client's own recipe UI sends.
+    /// (disenchant/open: `[lootId]`; reroll: the three shard ids), which is
+    /// what the client's own recipe UI sends.
     pub craft_body: Vec<String>,
     /// Reroll groups: every shard id taking part in the three-in craft.
     #[serde(default)]
@@ -707,36 +694,6 @@ pub fn classify_disenchant(item: &LootItemView) -> (bool, Vec<String>) {
     (reasons.is_empty(), reasons)
 }
 
-/// Classifies the loot entry for the upgrade profile from the loot fields.
-pub fn classify_upgrade(item: &LootItemView) -> (bool, Vec<String>) {
-    let mut reasons = Vec::new();
-    // The confirmed upgrade profile is slot-based and only applies to shard /
-    // rental items with an explicit permanent target; rentals without
-    // upgradeLootName are not upgradeable.
-    if item.upgrade_loot_name.is_empty() {
-        reasons.push("客户端未提供升级产物".into());
-    } else if !DISENCHANT_TYPES.contains(&item.loot_type.as_str()) {
-        reasons.push(format!(
-            "物品类型「{}」不支持升级",
-            loot_type_label(&item.loot_type)
-        ));
-    }
-    for tag in &item.tags {
-        if NO_DISENCHANT_TAGS.contains(&tag.as_str()) {
-            reasons.push(format!("含禁止升级标签：{}", tag_label(tag)));
-        }
-    }
-    if item.upgrade_essence_name.is_empty() {
-        reasons.push("客户端未提供升级精髓".into());
-    } else if item.upgrade_essence_value == 0 {
-        reasons.push("升级精髓数量为 0".into());
-    }
-    if item.count == 0 {
-        reasons.push("库存数量为 0".into());
-    }
-    (reasons.is_empty(), reasons)
-}
-
 /// Builds the view of one item from the raw loot entry.
 pub fn build_item_view(raw: &Value) -> Option<LootItemView> {
     let loot_id = read_string(raw, "lootId");
@@ -782,26 +739,18 @@ pub fn build_item_view(raw: &Value) -> Option<LootItemView> {
         disenchant_recipe_name: read_string(raw, "disenchantRecipeName"),
         disenchant_loot_name: read_string(raw, "disenchantLootName"),
         disenchant_value: read_u64(raw, "disenchantValue"),
-        upgrade_loot_name: read_string(raw, "upgradeLootName"),
-        upgrade_essence_name: read_string(raw, "upgradeEssenceName"),
-        upgrade_essence_value: read_u64(raw, "upgradeEssenceValue"),
         store_item_id: read_i64(raw, "storeItemId"),
         expiry_time: read_i64(raw, "expiryTime"),
         rental_seconds: read_i64(raw, "rentalSeconds"),
         disenchant_eligible: false,
         disenchant_reasons: Vec::new(),
-        upgrade_eligible: false,
-        upgrade_reasons: Vec::new(),
         open_eligible: false,
         open_recipe_name: String::new(),
         reroll_eligible: false,
     };
     let (disenchant_eligible, disenchant_reasons) = classify_disenchant(&view);
-    let (upgrade_eligible, upgrade_reasons) = classify_upgrade(&view);
     view.disenchant_eligible = disenchant_eligible;
     view.disenchant_reasons = disenchant_reasons;
-    view.upgrade_eligible = upgrade_eligible;
-    view.upgrade_reasons = upgrade_reasons;
     Some(view)
 }
 
@@ -976,99 +925,6 @@ fn is_rental_or_shard_allowed(loot_type: &str) -> bool {
     DISENCHANT_TYPES.contains(&loot_type)
 }
 
-/// Validates a live recipe against the upgraded Profile U profile: two slots
-/// (shard + essence where essence quantity equals `upgradeEssenceValue`), the
-/// recipe type UPGRADE, and matching category. The live client reports
-/// `outputs: []` for these recipes; the permanent result is `upgradeLootName`
-/// on the loot entry.
-pub fn validate_upgrade_recipe(
-    item: &LootItemView,
-    recipe: &Value,
-    requested_loot_id: &str,
-) -> (bool, Vec<String>) {
-    let mut reasons = Vec::new();
-    let recipe_name = read_string(recipe, "recipeName");
-    let recipe_type = read_string(recipe, "type");
-    if !valid_identifier(&recipe_name) {
-        reasons.push("配方名称含有非法字符".into());
-    } else if !UPGRADE_RECIPE_NAMES.contains(&recipe_name.as_str()) {
-        reasons.push("升级配方不在已确认白名单内".into());
-    }
-    if recipe_type != "UPGRADE" {
-        reasons.push(format!(
-            "配方类型「{}」不是升级",
-            recipe_type_label(&recipe_type)
-        ));
-    }
-    if !DISENCHANT_TYPES.contains(&item.loot_type.as_str()) {
-        reasons.push(format!(
-            "物品类型「{}」不支持升级",
-            loot_type_label(&item.loot_type)
-        ));
-    }
-    for tag in &item.tags {
-        if NO_DISENCHANT_TAGS.contains(&tag.as_str()) {
-            reasons.push(format!("含禁止升级标签：{}", tag_label(tag)));
-        }
-    }
-    if read_bool(recipe, "singleOpen") {
-        reasons.push("升级配方不能是 singleOpen".into());
-    }
-    if item.upgrade_loot_name.is_empty() {
-        reasons.push("客户端未提供升级产物".into());
-    }
-    if item.upgrade_essence_name.is_empty() || item.upgrade_essence_value == 0 {
-        reasons.push("客户端未提供升级精髓".into());
-    }
-    let display_categories = read_string(recipe, "displayCategories");
-    if !item.display_category.is_empty() && display_categories != item.display_category {
-        reasons.push("升级配方分类与物品分类不一致".into());
-    }
-    let slots = recipe_slots(recipe);
-    if slots.len() != 2 {
-        reasons.push(format!("升级配方槽位数应为 2，实际 {}", slots.len()));
-    } else {
-        let mut shard_slot = None;
-        let mut essence_slot = None;
-        for slot in &slots {
-            if slot.slot_number == 0 {
-                shard_slot = Some(slot);
-            } else if slot.slot_number == 1 {
-                essence_slot = Some(slot);
-            }
-        }
-        match (shard_slot, essence_slot) {
-            (Some(shard), Some(essence)) => {
-                if shard.quantity != 1 {
-                    reasons.push("升级配方碎片槽数量应为 1".into());
-                }
-                if shard.loot_ids.len() != 1
-                    || shard.loot_ids[0] != requested_loot_id
-                    || shard.loot_ids.first().map(String::as_str) != Some(item.loot_id.as_str())
-                {
-                    reasons.push("升级配方碎片槽与请求物品不一致".into());
-                }
-                if essence.quantity != item.upgrade_essence_value {
-                    reasons.push("升级配方精髓数量与 upgradeEssenceValue 不一致".into());
-                }
-                if essence.loot_ids.len() != 1 || essence.loot_ids[0] != item.upgrade_essence_name {
-                    reasons.push("升级配方精髓槽与 upgradeEssenceName 不一致".into());
-                }
-            }
-            _ => reasons.push("升级配方槽位编号不是 0/1".into()),
-        }
-    }
-    let outputs = recipe_outputs(recipe);
-    if !outputs.is_empty() && outputs.len() != 1 {
-        reasons.push("升级配方产出形状异常".into());
-    } else if outputs.len() == 1
-        && (outputs[0].loot_name != item.upgrade_loot_name || outputs[0].quantity != 1)
-    {
-        reasons.push("升级配方产出与 upgradeLootName 不一致".into());
-    }
-    (reasons.is_empty(), reasons)
-}
-
 /// Validates a live recipe against Profile O (open): type OPEN, one slot
 /// holding the requested chest itself with quantity 1, not singleOpen, and no
 /// declared outputs (the client reveals the contents on open).
@@ -1194,32 +1050,6 @@ pub fn build_recipe_views(item: &LootItemView, raw_recipes: &[Value]) -> Vec<Rec
                         Vec::new()
                     };
                     ("disenchant", ok, consume, produce)
-                } else if recipe_type == "UPGRADE" {
-                    let (ok, why) = validate_upgrade_recipe(item, recipe, &item.loot_id);
-                    reasons = why;
-                    let consume = if ok {
-                        vec![
-                            ConsumeView {
-                                loot_name: item.loot_id.clone(),
-                                quantity: 1,
-                            },
-                            ConsumeView {
-                                loot_name: item.upgrade_essence_name.clone(),
-                                quantity: item.upgrade_essence_value,
-                            },
-                        ]
-                    } else {
-                        Vec::new()
-                    };
-                    let produce = if ok {
-                        vec![ConsumeView {
-                            loot_name: item.upgrade_loot_name.clone(),
-                            quantity: 1,
-                        }]
-                    } else {
-                        Vec::new()
-                    };
-                    ("upgrade", ok, consume, produce)
                 } else if recipe_type == "OPEN" {
                     let (ok, why) = validate_open_recipe(item, recipe, &item.loot_id);
                     reasons = why;
@@ -1245,12 +1075,16 @@ pub fn build_recipe_views(item: &LootItemView, raw_recipes: &[Value]) -> Vec<Rec
                     // DISENCHANT recipe that is not the item's own
                     // `disenchantRecipeName` is never write-eligible either.
                     let (kind, reason) = match recipe_type.as_str() {
-                        "REDEEM" => (
+                        "REDEEM" | "UPGRADE" => (
                             "read_only",
-                            format!(
-                                "{}类配方仅展示，请在客户端操作",
-                                recipe_type_label(&recipe_type)
-                            ),
+                            if recipe_type == "UPGRADE" {
+                                "升级成品功能已移除，请在客户端操作".to_string()
+                            } else {
+                                format!(
+                                    "{}类配方仅展示，请在客户端操作",
+                                    recipe_type_label(&recipe_type)
+                                )
+                            },
                         ),
                         "DISENCHANT" => (
                             "read_only",
@@ -1378,59 +1212,6 @@ fn resolve_item_recipe(
                 LOOT_NOT_ALLOWED.to_string(),
                 read_only_recipe_reason(recipes, "客户端未提供可用的分解配方"),
             ))
-        }
-        BatchKind::Upgrade => {
-            // Pick the live recipe whose slots match the item (name is not
-            // compared because several items share e.g. CHAMPION_upgrade).
-            let candidates: Vec<&Value> = recipes
-                .iter()
-                .filter(|recipe| read_string(recipe, "type") == "UPGRADE")
-                .collect();
-            if candidates.is_empty() {
-                return Err((
-                    LOOT_NOT_ALLOWED.to_string(),
-                    read_only_recipe_reason(recipes, "客户端未提供升级配方"),
-                ));
-            }
-            let mut last_reason = String::new();
-            let mut valid: Vec<&Value> = Vec::new();
-            for recipe in candidates {
-                let (ok, why) = validate_upgrade_recipe(&item, recipe, loot_id);
-                if ok {
-                    valid.push(recipe);
-                }
-                last_reason = why.join("；");
-            }
-            if valid.len() > 1 {
-                return Err((
-                    LOOT_NOT_ALLOWED.to_string(),
-                    "存在多个升级配方，无法唯一确定".to_string(),
-                ));
-            }
-            if let Some(recipe) = valid.first().copied() {
-                if valid.len() == 1 {
-                    let consume = vec![
-                        ConsumeView {
-                            loot_name: loot_id.to_string(),
-                            quantity: 1,
-                        },
-                        ConsumeView {
-                            loot_name: item.upgrade_essence_name.clone(),
-                            quantity: item.upgrade_essence_value,
-                        },
-                    ];
-                    let produce = vec![ConsumeView {
-                        loot_name: item.upgrade_loot_name.clone(),
-                        quantity: 1,
-                    }];
-                    // A skin upgrade that flips an owned skin (ALREADY_OWNED)
-                    // stays disenchant-only; the shard itself is consumed and
-                    // the permanent skin is delivered, which is still valid.
-                    let high_risk = item.value >= HIGH_RISK_VALUE;
-                    return Ok((item, recipe.clone(), consume, produce, high_risk));
-                }
-            }
-            Err((LOOT_NOT_ALLOWED.to_string(), last_reason))
         }
         BatchKind::Open => {
             let candidates: Vec<&Value> = recipes
@@ -1791,16 +1572,11 @@ pub fn plan_batch(context: &PlanContext, kind: BatchKind, specs: &[LootCraftSpec
         // Upgrades are one shard per request: the live client answers
         // repeat>1 with HTTP 500. Opening is single-item too; reroll counts
         // each selected shard once.
-        if matches!(
-            kind,
-            BatchKind::Upgrade | BatchKind::Open | BatchKind::Reroll
-        ) && spec.repeat != 1
-        {
+        if matches!(kind, BatchKind::Open | BatchKind::Reroll) && spec.repeat != 1 {
             plan.rejected.push(RejectedPlanItem {
                 loot_id: loot_id.to_string(),
                 code: LOOT_INVALID_ITEM.into(),
                 reason: match kind {
-                    BatchKind::Upgrade => "升级每次只能选择 1 个碎片".into(),
                     BatchKind::Open => "开启每次只能选择 1 个宝箱".into(),
                     _ => "三合一每个碎片只计 1 次".into(),
                 },
@@ -1832,7 +1608,6 @@ pub fn plan_batch(context: &PlanContext, kind: BatchKind, specs: &[LootCraftSpec
                 item_hashes.push(hash.clone());
                 let recipe_signature = canonical_recipe_signature(&recipe);
                 let high_risk = item.value.saturating_mul(spec.repeat as u64) >= HIGH_RISK_VALUE
-                    || matches!(kind, BatchKind::Upgrade if item.upgrade_essence_name == ESSENCE_CURRENCY_COSMETIC)
                     || matches!(kind, BatchKind::Disenchant if item.disenchant_loot_name == ESSENCE_CURRENCY_COSMETIC);
                 plan.total_value = plan
                     .total_value
@@ -1850,9 +1625,6 @@ pub fn plan_batch(context: &PlanContext, kind: BatchKind, specs: &[LootCraftSpec
                 plan.high_risk |= high_risk;
                 let craft_body = match kind {
                     BatchKind::Disenchant | BatchKind::Open => vec![loot_id.to_string()],
-                    BatchKind::Upgrade => {
-                        vec![loot_id.to_string(), item.upgrade_essence_name.clone()]
-                    }
                     BatchKind::Reroll => Vec::new(),
                 };
                 plan.items.push(PlanItem {
@@ -2691,7 +2463,6 @@ mod tests {
         let raw = map.get("CHEST_sample").unwrap();
         let view = build_item_view(raw).unwrap();
         assert!(!view.disenchant_eligible);
-        assert!(!view.upgrade_eligible);
     }
 
     #[test]
@@ -2706,19 +2477,6 @@ mod tests {
         let recipe = &fixture_recipes()["skin_rental_90003"][2];
         let (ok, why) = validate_disenchant_recipe(&skin, recipe, "CHAMPION_SKIN_RENTAL_90003");
         assert!(ok, "{why:?}");
-    }
-
-    #[test]
-    fn upgrade_profile_needs_two_slots_and_matching_essence() {
-        let map = fixture_map();
-        let shard = build_item_view(map.get("CHAMPION_RENTAL_90001").unwrap()).unwrap();
-        let recipe = &fixture_recipes()["champion_rental_90001"][2];
-        let (ok, why) = validate_upgrade_recipe(&shard, recipe, "CHAMPION_RENTAL_90001");
-        assert!(ok, "{why:?}");
-        let mut broken = recipe.clone();
-        broken["slots"][1]["quantity"] = json!(1);
-        let (ok, _) = validate_upgrade_recipe(&shard, &broken, "CHAMPION_RENTAL_90001");
-        assert!(!ok);
     }
 
     #[test]
@@ -2936,11 +2694,10 @@ mod tests {
     }
 
     #[test]
-    fn prestige_and_nodisenchant_tags_reject_disenchant_and_upgrade() {
+    fn prestige_and_nodisenchant_tags_reject_disenchant() {
         let map = fixture_map();
         let tagged = build_item_view(map.get("CHAMPION_RENTAL_90002").unwrap()).unwrap();
         assert!(!tagged.disenchant_eligible);
-        assert!(!tagged.upgrade_eligible);
         let recipe = &fixture_recipes()["champion_rental_90001"][1];
         let (ok, why) = validate_disenchant_recipe(&tagged, recipe, "CHAMPION_RENTAL_90002");
         assert!(!ok, "{why:?}");
@@ -2962,7 +2719,7 @@ mod tests {
         ))
         .unwrap();
         let item = build_item_view(unk.as_object().unwrap().get("MYSTERY_1").unwrap()).unwrap();
-        assert!(!item.disenchant_eligible && !item.upgrade_eligible);
+        assert!(!item.disenchant_eligible);
     }
 
     #[test]
@@ -2987,17 +2744,6 @@ mod tests {
         .unwrap();
         assert!(item.disenchant_eligible);
         assert_eq!(item.redeemable_status, "ALREADY_OWNED");
-    }
-
-    #[test]
-    fn upgrade_recipe_name_must_be_whitelisted() {
-        let map = fixture_map();
-        let shard = build_item_view(map.get("CHAMPION_RENTAL_90001").unwrap()).unwrap();
-        let mut recipe = fixture_recipes()["champion_rental_90001"][2].clone();
-        recipe["recipeName"] = json!("EVIL_upgrade");
-        let (ok, why) = validate_upgrade_recipe(&shard, &recipe, "CHAMPION_RENTAL_90001");
-        assert!(!ok);
-        assert!(why.iter().any(|reason| reason.contains("白名单")));
     }
 
     #[test]
@@ -3082,7 +2828,7 @@ mod tests {
     }
 
     #[test]
-    fn upgrade_repeat_is_capped_to_one_but_disenchant_repeat_is_not() {
+    fn open_repeat_is_capped_to_one_but_disenchant_repeat_is_not() {
         let map = fixture_map();
         let recipes = fixture_recipes();
         let mut recipe_map = std::collections::HashMap::new();
@@ -3098,16 +2844,6 @@ mod tests {
             enabled: true,
             quarantined: Default::default(),
         };
-        let upgrade = plan_batch(
-            &context,
-            BatchKind::Upgrade,
-            &[LootCraftSpec::new("CHAMPION_RENTAL_90001", 2)],
-        );
-        assert!(!upgrade.can_execute);
-        assert!(upgrade
-            .rejected
-            .iter()
-            .any(|item| item.code == LOOT_INVALID_ITEM && item.reason.contains("1 个碎片")));
         let disenchant = plan_batch(
             &context,
             BatchKind::Disenchant,
@@ -3120,6 +2856,15 @@ mod tests {
             .rejected
             .iter()
             .any(|item| item.code == LOOT_INSUFFICIENT));
+        let open = plan_batch(
+            &context,
+            BatchKind::Open,
+            &[LootCraftSpec::new("CHEST_sample", 2)],
+        );
+        assert!(open
+            .rejected
+            .iter()
+            .any(|item| item.code == LOOT_INVALID_ITEM));
     }
 
     #[test]

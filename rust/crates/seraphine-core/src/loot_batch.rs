@@ -173,13 +173,10 @@ impl WriteService {
                     format!("数量必须在 1..{MAX_ITEM_REPEAT} 之间"),
                 ));
             }
-            if matches!(kind, BatchKind::Upgrade | BatchKind::Open | BatchKind::Reroll)
-                && spec.repeat != 1
-            {
+            if matches!(kind, BatchKind::Open | BatchKind::Reroll) && spec.repeat != 1 {
                 return Err(CoreError::loot(
                     LOOT_INVALID_ITEM,
                     match kind {
-                        BatchKind::Upgrade => "升级每次只能选择 1 个碎片",
                         BatchKind::Open => "开启每次只能选择 1 个宝箱",
                         _ => "三合一每个碎片只计 1 次",
                     },

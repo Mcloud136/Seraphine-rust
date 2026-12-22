@@ -48,13 +48,63 @@ export function currencyLabel(lootName: string): string {
   return knownLootName(lootName) ?? "货币";
 }
 
+export type ValueDirection = "ge" | "le";
+
+/** Inclusive value comparison used by the loot filter (大于等于 / 小于等于). */
+export function compareValue(
+  value: number,
+  threshold: number,
+  direction: ValueDirection,
+): boolean {
+  return direction === "ge" ? value >= threshold : value <= threshold;
+}
+
+/**
+ * Selects shard ids matching the value condition and the hero/skin type
+ * checkboxes. Hero and skin shards are the only filterable types (permanent
+ * items are excluded and checked manually). With neither type checked, both
+ * shard families are included.
+ */
+export function filterShardIds(
+  items: Pick<
+    LootItemView,
+    "lootId" | "type" | "value" | "count" | "disenchantEligible"
+  >[],
+  threshold: number,
+  direction: ValueDirection,
+  hero: boolean,
+  skin: boolean,
+  quarantined: Set<string>,
+  limit = 50,
+): string[] {
+  const noTypeChosen = !hero && !skin;
+  const wantHero = hero || noTypeChosen;
+  const wantSkin = skin || noTypeChosen;
+  return items
+    .filter(
+      (item) =>
+        item.count > 0 &&
+        item.disenchantEligible &&
+        !quarantined.has(item.lootId),
+    )
+    .filter(
+      (item) =>
+        (wantHero && item.type === "CHAMPION_RENTAL") ||
+        (wantSkin && item.type === "SKIN_RENTAL"),
+    )
+    .filter((item) => compareValue(item.value, threshold, direction))
+    .sort(
+      (a, b) => a.value - b.value || a.lootId.localeCompare(b.lootId),
+    )
+    .slice(0, limit)
+    .map((item) => item.lootId);
+}
+
 /** Labels for the batch kinds offered in the loot page. */
 export function batchKindLabel(kind: string): string {
   switch (kind) {
     case "disenchant":
       return "分解";
-    case "upgrade":
-      return "升级";
     case "open":
       return "开启";
     case "reroll":
@@ -103,13 +153,17 @@ export function progressStateLabel(state: string): string {
 }
 
 export interface WalletMeta {
-  lootId: "CURRENCY_champion" | "CURRENCY_cosmetic" | "CURRENCY_mythic";
+  lootId:
+    | "CURRENCY_champion"
+    | "CURRENCY_cosmetic"
+    | "CURRENCY_mythic"
+    | "MATERIAL_key";
   label: string;
   fallbackIcon: string;
 }
 
-/** The three wallet currencies shown above the loot list. Icons are the
- * verified game-data assets served through the LCU asset endpoint. */
+/** Wallet strip entries shown above the loot list (currencies and keys).
+ * Icons are the verified game-data assets served through the LCU endpoint. */
 export const WALLET_META: WalletMeta[] = [
   {
     lootId: "CURRENCY_champion",
@@ -125,5 +179,10 @@ export const WALLET_META: WalletMeta[] = [
     lootId: "CURRENCY_mythic",
     label: currencyLabel("CURRENCY_mythic"),
     fallbackIcon: "/lol-game-data/assets/ASSETS/Loot/Mythic_Essence_490px.png",
+  },
+  {
+    lootId: "MATERIAL_key",
+    label: knownLootName("MATERIAL_key") ?? "海克斯科技钥匙",
+    fallbackIcon: "/lol-game-data/assets/ASSETS/Loot/hextechkey_490x490reward.png",
   },
 ];
