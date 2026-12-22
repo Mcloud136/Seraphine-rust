@@ -114,27 +114,46 @@ const useStyles = makeStyles({
   },
   list: {
     display: "grid",
-    // `min(300px, 100%)` keeps the single column inside a narrow (368px)
-    // viewport instead of overflowing horizontally.
-    gridTemplateColumns: "repeat(auto-fill, minmax(min(300px, 100%), 340px))",
-    gap: "10px",
+    // Three compact cards per row at the supported window widths (960px leaves
+    // about 690px for the content area → ~226px per card). Narrow viewports
+    // collapse to a single column so the 368px layout never overflows.
+    gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
+    gap: "8px",
+    "@media (max-width: 760px)": {
+      gridTemplateColumns: "minmax(0, 1fr)",
+    },
   },
   card: {
     borderRadius: "10px",
     background: "var(--s-surface-glass)",
     backdropFilter: "blur(10px)",
     border: `1px solid ${tokens.colorNeutralStroke2}`,
-    padding: "10px",
+    padding: "8px 10px",
     display: "flex",
-    gap: "10px",
+    gap: "8px",
     alignItems: "flex-start",
     minWidth: 0,
   },
-  body: { display: "flex", flexDirection: "column", gap: "2px", minWidth: 0, flex: 1 },
-  nameRow: { display: "flex", gap: "6px", alignItems: "center", minWidth: 0 },
+  body: { display: "flex", flexDirection: "column", gap: "1px", minWidth: 0, flex: 1 },
+  nameRow: { display: "flex", gap: "4px", alignItems: "center", minWidth: 0 },
   name: { fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1 },
-  meta: { color: tokens.colorNeutralForeground3 },
-  chipsRow: { display: "flex", flexWrap: "wrap", gap: "4px", marginTop: "2px" },
+  meta: { color: tokens.colorNeutralForeground3, fontSize: "12px" },
+  chipsRow: {
+    display: "flex",
+    flexWrap: "wrap",
+    gap: "4px",
+    marginTop: "2px",
+    alignItems: "center",
+  },
+  recipeButton: {
+    marginLeft: "auto",
+    paddingInline: "6px",
+    minWidth: 0,
+    height: "22px",
+    fontSize: "12px",
+    color: tokens.colorNeutralForeground3,
+  },
+  cardCheckbox: { minWidth: 0, paddingLeft: 0, marginLeft: 0 },
   chip: {
     fontSize: "11px",
     padding: "1px 6px",
@@ -761,8 +780,8 @@ export default function LootPage({
             <div key={item.lootId} className={styles.card}>
               <AssetImage
                 path={icon}
-                size={56}
-                radius={8}
+                size={44}
+                radius={6}
                 title={itemShortName(item)}
                 onError={() => {
                   setIconIndex((current) => {
@@ -774,6 +793,7 @@ export default function LootPage({
               <div className={styles.body}>
                 <div className={styles.nameRow}>
                   <Checkbox
+                    className={styles.cardCheckbox}
                     checked={checked}
                     disabled={item.count === 0 || quarantined.has(item.lootId) || !isActionable(item)}
                     onChange={(_, data) => toggle(item, data.checked === true)}
@@ -810,20 +830,23 @@ export default function LootPage({
                   ))}
                   {actions.length === 0 && (
                     <Caption1 className={styles.meta}>
-                      暂不支持该物品的写入操作：{unavailableReasons[0] ?? "不支持该物品"}
+                      {unavailableReasons[0] ?? "不支持该物品"}
                     </Caption1>
                   )}
+                  <Button
+                    className={styles.recipeButton}
+                    size="small"
+                    appearance="subtle"
+                    onClick={() => void toggleRecipes(item)}
+                  >
+                    {recipesOpen[item.lootId] ? "收起配方" : "查看配方"}
+                  </Button>
                 </div>
                 {quarantined.has(item.lootId) && (
                   <Caption1 className={styles.meta}>
                     上次操作结果未知，隔离中，请稍后刷新核对。
                   </Caption1>
                 )}
-                <div className={styles.chipsRow}>
-                  <Button size="small" appearance="subtle" onClick={() => void toggleRecipes(item)}>
-                    {recipesOpen[item.lootId] ? "收起配方" : "查看配方"}
-                  </Button>
-                </div>
                 {recipesOpen[item.lootId] && (
                   <div className={styles.stack}>
                     {recipes[item.lootId] === undefined ? (

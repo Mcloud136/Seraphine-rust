@@ -7,8 +7,10 @@
 //!
 //! * **Profile D (disenchant)**: one slot holding the shard, `outputs` exactly
 //!   `[(disenchantLootName, disenchantValue)]` from the player's loot entry.
-//! * **Profile O (open)**: `type == OPEN`, one slot holding the chest itself
-//!   with quantity 1, singleOpen false. Used for one-click chest opening.
+//! * **Profile O (open)**: `type == OPEN`, singleOpen false, one slot holding
+//!   the chest itself with quantity 1 and an optional second slot holding the
+//!   generic hextech key (`MATERIAL_key`, quantity 1). Used for one-click
+//!   chest opening.
 //! * **Profile R (reroll)**: `type == REROLL`, whitelisted
 //!   `CHAMPION_reroll` / `SKIN_reroll`, three slots of quantity 1; the craft
 //!   body lists the three selected shard ids in slot order (three shards in,
@@ -63,6 +65,8 @@ pub const ASSET_PREFIX_LOOT_ICONS: &str = "/fe/lol-loot/assets/";
 /// of quantity 1, outputs [].
 const REROLL_RECIPE_NAMES: [&str; 2] = ["CHAMPION_reroll", "SKIN_reroll"];
 
+/// Loot id of the generic hextech key consumed by two-slot OPEN recipes.
+pub const OPEN_KEY_LOOT_ID: &str = "MATERIAL_key";
 const ESSENCE_CURRENCY_CHAMPION: &str = "CURRENCY_champion";
 const ESSENCE_CURRENCY_COSMETIC: &str = "CURRENCY_cosmetic";
 const ESSENCE_CURRENCY_MYTHIC: &str = "CURRENCY_mythic";
@@ -132,6 +136,7 @@ impl LootWallet {
             ESSENCE_CURRENCY_CHAMPION => self.champion,
             ESSENCE_CURRENCY_COSMETIC => self.cosmetic,
             ESSENCE_CURRENCY_MYTHIC => self.mythic,
+            OPEN_KEY_LOOT_ID => self.key,
             _ => 0,
         }
     }
@@ -925,9 +930,31 @@ fn is_rental_or_shard_allowed(loot_type: &str) -> bool {
     DISENCHANT_TYPES.contains(&loot_type)
 }
 
-/// Validates a live recipe against Profile O (open): type OPEN, one slot
-/// holding the requested chest itself with quantity 1, not singleOpen, and no
-/// declared outputs (the client reveals the contents on open).
+/// Returns the items consumed by one open: the chest itself, plus the
+/// generic hextech key when the recipe carries a key slot.
+pub fn open_recipe_consume(recipe: &Value, loot_id: &str) -> Vec<ConsumeView> {
+    let mut consume = vec![ConsumeView {
+        loot_name: loot_id.to_string(),
+        quantity: 1,
+    }];
+    let slots = recipe_slots(recipe);
+    if slots.len() == 2 {
+        if let Some(key) = slots.iter().find(|slot| slot.slot_number == 1) {
+            if let Some(name) = key.loot_ids.first() {
+                consume.push(ConsumeView {
+                    loot_name: name.clone(),
+                    quantity: 1,
+                });
+            }
+        }
+    }
+    consume
+}
+
+/// Validates a live recipe against Profile O (open): type OPEN, not
+/// singleOpen, slot 0 holding the requested chest with quantity 1, and an
+/// optional slot 1 holding the generic hextech key (`MATERIAL_key`) with
+/// quantity 1. The client reveals the contents on open (`outputs: []`).
 pub fn validate_open_recipe(
     item: &LootItemView,
     recipe: &Value,
@@ -955,18 +982,41 @@ pub fn validate_open_recipe(
         reasons.push("开启配方不能是 singleOpen".into());
     }
     let slots = recipe_slots(recipe);
-    if slots.len() != 1 {
-        reasons.push(format!("开启配方槽位数应为 1，实际 {}", slots.len()));
+    if slots.is_empty() || slots.len() > 2 {
+        reasons.push(format!(
+            "开启配方槽位数应为 1 或 2（宝箱 + 钥匙），实际 {}",
+            slots.len()
+        ));
     } else {
-        let slot = &slots[0];
-        if slot.quantity != 1 {
-            reasons.push("开启配方槽位数量应为 1".into());
+        let chest_slot = slots.iter().find(|slot| slot.slot_number == 0);
+        match chest_slot {
+            Some(slot) => {
+                if slot.quantity != 1 {
+                    reasons.push("开启配方宝箱槽数量应为 1".into());
+                }
+                if slot.loot_ids.len() != 1
+                    || slot.loot_ids[0] != requested_loot_id
+                    || slot.loot_ids.first().map(String::as_str) != Some(item.loot_id.as_str())
+                {
+                    reasons.push("开启配方宝箱槽与请求物品不一致".into());
+                }
+            }
+            None => reasons.push("开启配方缺少宝箱槽（编号 0）".into()),
         }
-        if slot.loot_ids.len() != 1
-            || slot.loot_ids[0] != requested_loot_id
-            || slot.loot_ids.first().map(String::as_str) != Some(item.loot_id.as_str())
-        {
-            reasons.push("开启配方槽位与请求物品不一致".into());
+        if slots.len() == 2 {
+            match slots.iter().find(|slot| slot.slot_number == 1) {
+                Some(slot) => {
+                    if slot.quantity != 1 {
+                        reasons.push("开启配方钥匙槽数量应为 1".into());
+                    }
+                    if slot.loot_ids.len() != 1
+                        || slot.loot_ids.first().map(String::as_str) != Some(OPEN_KEY_LOOT_ID)
+                    {
+                        reasons.push("开启配方钥匙槽不是海克斯科技钥匙".into());
+                    }
+                }
+                None => reasons.push("开启配方缺少钥匙槽（编号 1）".into()),
+            }
         }
     }
     (reasons.is_empty(), reasons)
@@ -1053,10 +1103,11 @@ pub fn build_recipe_views(item: &LootItemView, raw_recipes: &[Value]) -> Vec<Rec
                 } else if recipe_type == "OPEN" {
                     let (ok, why) = validate_open_recipe(item, recipe, &item.loot_id);
                     reasons = why;
-                    let consume = vec![ConsumeView {
-                        loot_name: item.loot_id.clone(),
-                        quantity: 1,
-                    }];
+                    let consume = if ok {
+                        open_recipe_consume(recipe, &item.loot_id)
+                    } else {
+                        Vec::new()
+                    };
                     ("open", ok, consume, Vec::new())
                 } else if recipe_type == "REROLL" {
                     let (ok, why) = validate_reroll_recipe(item, recipe, &item.loot_id);
@@ -1240,10 +1291,7 @@ fn resolve_item_recipe(
                 ));
             }
             if let Some(recipe) = valid.first().copied() {
-                let consume = vec![ConsumeView {
-                    loot_name: loot_id.to_string(),
-                    quantity: 1,
-                }];
+                let consume = open_recipe_consume(recipe, loot_id);
                 return Ok((item, recipe.clone(), consume, Vec::new(), false));
             }
             Err((LOOT_NOT_ALLOWED.to_string(), last_reason))
@@ -1624,7 +1672,8 @@ pub fn plan_batch(context: &PlanContext, kind: BatchKind, specs: &[LootCraftSpec
                 }
                 plan.high_risk |= high_risk;
                 let craft_body = match kind {
-                    BatchKind::Disenchant | BatchKind::Open => vec![loot_id.to_string()],
+                    BatchKind::Disenchant => vec![loot_id.to_string()],
+                    BatchKind::Open => consume.iter().map(|c| c.loot_name.clone()).collect(),
                     BatchKind::Reroll => Vec::new(),
                 };
                 plan.items.push(PlanItem {
@@ -1657,14 +1706,14 @@ pub fn plan_batch(context: &PlanContext, kind: BatchKind, specs: &[LootCraftSpec
     // Affordability across the whole batch: shard counts per lootId are unique
     // already, so only currency consumption aggregates.
     for entry in &plan.total_consume {
-        if entry.loot_name.starts_with("CURRENCY_") {
+        if entry.loot_name.starts_with("CURRENCY_") || entry.loot_name == OPEN_KEY_LOOT_ID {
             let balance = wallet.balance(&entry.loot_name);
             if balance < entry.quantity {
                 plan.rejected.push(RejectedPlanItem {
                     loot_id: entry.loot_name.clone(),
                     code: LOOT_INSUFFICIENT.into(),
                     reason: format!(
-                        "{}余额不足：当前 {}，需要 {}",
+                        "{}不足：当前 {}，需要 {}",
                         known_loot_name(&entry.loot_name).unwrap_or("货币"),
                         balance,
                         entry.quantity
@@ -2491,16 +2540,58 @@ mod tests {
                 .clone(),
         );
         // The sanitized chest fixture is a two-slot OPEN recipe (chest + key),
-        // which is not the single-slot open profile: classify as open but
-        // unsupported with the slot-count reason.
+        // which is accepted by the open profile with the key as second
+        // consumed item.
         assert_eq!(views[0].supported_kind, "open");
-        assert!(!views[0].supported);
+        assert!(views[0].supported);
+        assert_eq!(
+            views[0]
+                .consume
+                .iter()
+                .map(|c| c.loot_name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["CHEST_sample", "MATERIAL_key"]
+        );
         let mut unknown = views[0].clone();
         unknown.recipe_type = "MADE_UP".into();
         let raw = json!([{"recipeName": "X", "type": "MADE_UP", "slots": [], "outputs": []}]);
         let views = build_recipe_views(&chest, raw.as_array().unwrap());
         assert_eq!(views[0].supported_kind, "unsupported");
         assert!(!views[0].supported);
+    }
+
+    #[test]
+    fn live_chest_plus_key_open_recipe_is_open_eligible() {
+        // Live shape of CHEST_champion_mastery: one OPEN recipe with the chest
+        // and a MATERIAL_key slot. This must classify as open, not as an
+        // unsupported/non-disenchantable item.
+        let map = fixture_map();
+        let chest = build_item_view(map.get("CHEST_sample").unwrap()).unwrap();
+        let recipe = json!({
+            "recipeName": "CHEST_champion_mastery_OPEN",
+            "type": "OPEN",
+            "crafterName": "open_cm",
+            "singleOpen": false,
+            "displayCategories": "CHEST",
+            "slots": [
+                {"lootIds": ["CHEST_sample"], "quantity": 1, "slotNumber": 0, "tags": ""},
+                {"lootIds": ["MATERIAL_key"], "quantity": 1, "slotNumber": 1, "tags": ""}
+            ],
+            "outputs": []
+        });
+        let (ok, why) = validate_open_recipe(&chest, &recipe, "CHEST_sample");
+        assert!(ok, "{why:?}");
+        let views = build_recipe_views(&chest, &[recipe]);
+        assert_eq!(views[0].supported_kind, "open");
+        assert!(views[0].supported);
+        assert_eq!(
+            views[0]
+                .consume
+                .iter()
+                .map(|c| c.loot_name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["CHEST_sample", "MATERIAL_key"]
+        );
     }
 
     #[test]
@@ -2888,10 +2979,51 @@ mod tests {
         assert_eq!(views[0].supported_kind, "open");
         assert!(views[0].supported);
 
-        // The two-slot chest+key fixture stays unsupported.
+        // The two-slot chest+key fixture is accepted and consumes the key.
         let chest_fixture = build_item_view(map.get("CHEST_sample").unwrap()).unwrap();
         let multi = &fixture_recipes()["chest_sample"][0];
         let (ok, why) = validate_open_recipe(&chest_fixture, multi, "CHEST_sample");
+        assert!(ok, "{why:?}");
+        let key_plan = plan_batch(
+            &PlanContext {
+                map: map.clone(),
+                recipes: {
+                    let mut map = std::collections::HashMap::new();
+                    map.insert(
+                        "CHEST_sample".to_string(),
+                        fixture_recipes()["chest_sample"]
+                            .as_array()
+                            .unwrap()
+                            .clone(),
+                    );
+                    map
+                },
+                phase_allowed: true,
+                phase_reason: None,
+                enabled: true,
+                quarantined: Default::default(),
+            },
+            BatchKind::Open,
+            &[LootCraftSpec::new("CHEST_sample", 1)],
+        );
+        assert!(key_plan.can_execute, "{:?}", key_plan.rejected);
+        assert_eq!(
+            key_plan.items[0].craft_body,
+            vec!["CHEST_sample".to_string(), "MATERIAL_key".to_string()]
+        );
+        // A key slot with anything other than the generic key is rejected.
+        let mut bad_key = multi.clone();
+        bad_key["slots"][1]["lootIds"] = json!(["CHAMPION_RENTAL_90001"]);
+        let (ok, why) = validate_open_recipe(&chest_fixture, &bad_key, "CHEST_sample");
+        assert!(!ok);
+        assert!(why.iter().any(|reason| reason.contains("钥匙")));
+        // A three-slot open recipe is rejected.
+        let mut three = multi.clone();
+        three["slots"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"slotNumber": 2, "lootIds": ["X"], "quantity": 1, "tags": ""}));
+        let (ok, why) = validate_open_recipe(&chest_fixture, &three, "CHEST_sample");
         assert!(!ok);
         assert!(why.iter().any(|reason| reason.contains("槽位数")));
 
@@ -2906,7 +3038,7 @@ mod tests {
             single.as_array().unwrap().clone(),
         );
         let context = PlanContext {
-            map,
+            map: map.clone(),
             recipes: recipe_map,
             phase_allowed: true,
             phase_reason: None,
@@ -2921,6 +3053,49 @@ mod tests {
         assert!(plan.can_execute, "{:?}", plan.rejected);
         assert_eq!(plan.items[0].recipe_name, "CHEST_live_1_OPEN");
         assert_eq!(plan.items[0].craft_body, vec!["CHEST_live_1".to_string()]);
+
+        // Two-slot open consumes the key; without keys the plan is rejected.
+        let mut map_two = map.clone();
+        map_two.remove("MATERIAL_key");
+        let mut recipes_two = std::collections::HashMap::new();
+        recipes_two.insert(
+            "CHEST_sample".to_string(),
+            fixture_recipes()["chest_sample"]
+                .as_array()
+                .unwrap()
+                .clone(),
+        );
+        let no_key = plan_batch(
+            &PlanContext {
+                map: map_two.clone(),
+                recipes: recipes_two.clone(),
+                phase_allowed: true,
+                phase_reason: None,
+                enabled: true,
+                quarantined: Default::default(),
+            },
+            BatchKind::Open,
+            &[LootCraftSpec::new("CHEST_sample", 1)],
+        );
+        assert!(!no_key.can_execute);
+        assert!(no_key
+            .rejected
+            .iter()
+            .any(|item| item.code == LOOT_INSUFFICIENT && item.reason.contains("海克斯科技钥匙")));
+        // With keys the same two-slot open plan succeeds.
+        let with_key = plan_batch(
+            &PlanContext {
+                map,
+                recipes: recipes_two,
+                phase_allowed: true,
+                phase_reason: None,
+                enabled: true,
+                quarantined: Default::default(),
+            },
+            BatchKind::Open,
+            &[LootCraftSpec::new("CHEST_sample", 1)],
+        );
+        assert!(with_key.can_execute, "{:?}", with_key.rejected);
     }
 
     #[test]

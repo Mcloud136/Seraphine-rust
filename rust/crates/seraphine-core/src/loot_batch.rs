@@ -504,7 +504,9 @@ impl WriteService {
             let wallet_now = loot::LootWallet::from_map(&map_now);
             let mut shortage: Option<String> = None;
             for consume in &current_item.consume {
-                if consume.loot_name.starts_with("CURRENCY_") {
+                if consume.loot_name.starts_with("CURRENCY_")
+                    || consume.loot_name == loot::OPEN_KEY_LOOT_ID
+                {
                     let required = planned_remaining_consume
                         .get(&consume.loot_name)
                         .copied()
@@ -512,8 +514,10 @@ impl WriteService {
                     let balance = wallet_now.balance(&consume.loot_name);
                     if balance < required {
                         shortage = Some(format!(
-                            "{} 余额 {} 不足 {}",
-                            consume.loot_name, balance, required
+                            "{}不足：当前 {}，需要 {}",
+                            loot::known_loot_name(&consume.loot_name).unwrap_or("货币"),
+                            balance,
+                            required
                         ));
                         break;
                     }
