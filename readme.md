@@ -1,6 +1,6 @@
 # Seraphine Rust
 
-简体中文 · Windows 10/11 x64 · **v2.2.1**
+简体中文 · Windows 10/11 x64 · **v2.2.2**
 
 > 英雄联盟战绩查询与辅助工具：Rust / Tauri 2 重写，支持国服 HN1、OP.GG、云顶之弈（TFT）、极地大乱斗（ARAM）、实时对局信息与自动化。启动更快、内存更低，写操作带允许清单、阶段校验与读回确认。
 
@@ -20,6 +20,12 @@
 - **双源分发**：GitHub 负责构建与签名，Gitee 提供国内下载与更新；更新检查 Gitee 优先、GitHub 回退。
 - **安装包**：NSIS 自动更新包（约 **5.16 MiB**）与全中文 Inno Setup 安装包（约 **6.77 MiB**），两者都自带主题素材。
 - **许可**：MIT；安装包内含中文用户协议。
+
+## 2.2.2 更新
+
+- **宝箱开启修复**：`CHEST_champion_mastery` 等「宝箱 + 海克斯科技钥匙」两槽开启配方现可识别为可开启，预览消耗列出宝箱与钥匙各 1，钥匙不足时会拒绝执行并提示。
+- **战利品列表布局**：卡片改为每行三列等宽，图标与操作行更紧凑，「查看配方」并入状态行。
+- **其他**：沿用 2.2.1 的分解、三合一、一键开启、价值/类型筛选与主题改进。
 
 ## 2.2.1 更新
 
@@ -118,10 +124,10 @@
 
 | 渠道 | 安装包 | 说明 |
 | --- | --- | --- |
-| Gitee（推荐国内） | [SeraphineRust-2.2.1-setup-zh.exe](https://gitee.com/wxbns/seraphine-rust/releases/download/v2.2.1/SeraphineRust-2.2.1-setup-zh.exe) | 全中文 Inno Setup 向导，适合首次安装 |
-| Gitee | [v2.2.1 Release](https://gitee.com/wxbns/seraphine-rust/releases/tag/v2.2.1) | 中文包、NSIS、签名与 ARAM 数据 |
-| GitHub | [Seraphine.Rust_2.2.1_x64-setup.exe](https://github.com/Mcloud136/Seraphine-rust/releases/download/v2.2.1/Seraphine.Rust_2.2.1_x64-setup.exe) | NSIS 自动更新包，与更新器下载的是同一个 |
-| GitHub | [v2.2.1 Release](https://github.com/Mcloud136/Seraphine-rust/releases/tag/v2.2.1) | 全部构建产物与源码 |
+| Gitee（推荐国内） | [SeraphineRust-2.2.2-setup-zh.exe](https://gitee.com/wxbns/seraphine-rust/releases/download/v2.2.2/SeraphineRust-2.2.2-setup-zh.exe) | 全中文 Inno Setup 向导，适合首次安装 |
+| Gitee | [v2.2.2 Release](https://gitee.com/wxbns/seraphine-rust/releases/tag/v2.2.2) | 中文包、NSIS、签名与 ARAM 数据 |
+| GitHub | [Seraphine.Rust_2.2.2_x64-setup.exe](https://github.com/Mcloud136/Seraphine-rust/releases/download/v2.2.2/Seraphine.Rust_2.2.2_x64-setup.exe) | NSIS 自动更新包，与更新器下载的是同一个 |
+| GitHub | [v2.2.2 Release](https://github.com/Mcloud136/Seraphine-rust/releases/tag/v2.2.2) | 全部构建产物与源码 |
 | 最新版 | [Releases / latest](https://github.com/Mcloud136/Seraphine-rust/releases/latest) | 始终指向当前最新版本 |
 
 安装前请确认已安装 **Microsoft Edge WebView2 Runtime**（Windows 10/11 通常已自带；缺失时安装程序会提示）。两种安装包统一安装到：
@@ -189,7 +195,7 @@ cargo test --release --workspace
 
 ```text
 cd ..
-set SERAPHINE_INSTALLER_VERSION=2.2.1
+set SERAPHINE_INSTALLER_VERSION=2.2.2
 "C:\Program Files\Inno Setup 7\ISCC.exe" installer\seraphine-rust.iss
 ```
 
