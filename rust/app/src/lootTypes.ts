@@ -36,6 +36,9 @@ export interface LootItemView {
   disenchantReasons: string[];
   upgradeEligible: boolean;
   upgradeReasons: string[];
+  openEligible: boolean;
+  openRecipeName: string;
+  rerollEligible: boolean;
 }
 
 export interface LootOverview {
@@ -100,6 +103,8 @@ export interface PlanItem {
   consume: ConsumeView[];
   produce: ConsumeView[];
   recipeSignature: string;
+  craftBody: string[];
+  groupLootIds: string[];
   highRisk: boolean;
   value: number;
 }

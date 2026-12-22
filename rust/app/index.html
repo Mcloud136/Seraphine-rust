@@ -11,12 +11,12 @@
       // First paint uses the cached skin so a non-default skin does not flash
       // the default one before the configuration is read.
       var canvas = { grok: "#f6f2ea", bat: "#14111f" };
-      var skin = "grok";
+      var skin = "bat";
       try {
         var cached = window.localStorage.getItem("seraphine.skin");
         if (cached === "grok" || cached === "bat") skin = cached;
       } catch (error) {
-        skin = "grok";
+        skin = "bat";
       }
       document.documentElement.dataset.skin = skin;
       // Paint the skin canvas before React mounts so there is no white frame.

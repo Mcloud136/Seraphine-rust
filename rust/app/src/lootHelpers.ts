@@ -27,21 +27,103 @@ const TYPE_LABELS: Record<string, string> = {
   TOURNAMENTLOGO: "赛事标志",
 };
 
+const KNOWN_LOOT_NAMES: Record<string, string> = {
+  CURRENCY_champion: "蓝色精萃",
+  CURRENCY_cosmetic: "橙色精萃",
+  CURRENCY_mythic: "神话精萃",
+  CURRENCY_event: "活动代币",
+  MATERIAL_key: "海克斯科技钥匙",
+  CHEST_champion_mastery: "英雄成就宝箱",
+};
+
 export function lootTypeLabel(lootType: string): string {
-  return TYPE_LABELS[lootType] ?? lootType ?? "未知类型";
+  return TYPE_LABELS[lootType] ?? "未知类型";
+}
+
+export function knownLootName(lootId: string): string | undefined {
+  return KNOWN_LOOT_NAMES[lootId];
 }
 
 export function currencyLabel(lootName: string): string {
-  switch (lootName) {
-    case "CURRENCY_champion":
-      return "蓝色精粹";
-    case "CURRENCY_cosmetic":
-      return "橙色精粹";
-    case "CURRENCY_mythic":
-      return "神话精粹";
-    case "CURRENCY_event":
-      return "活动代币";
+  return knownLootName(lootName) ?? "货币";
+}
+
+/** Labels for the batch kinds offered in the loot page. */
+export function batchKindLabel(kind: string): string {
+  switch (kind) {
+    case "disenchant":
+      return "分解";
+    case "upgrade":
+      return "升级";
+    case "open":
+      return "开启";
+    case "reroll":
+      return "三合一";
     default:
-      return lootName || "货币";
+      return "操作";
   }
 }
+
+export function recipeTypeLabel(recipeType: string): string {
+  switch (recipeType) {
+    case "DISENCHANT":
+      return "分解";
+    case "UPGRADE":
+      return "升级";
+    case "REROLL":
+      return "重随";
+    case "OPEN":
+      return "开启";
+    case "REDEEM":
+      return "兑换";
+    default:
+      return "其他配方";
+  }
+}
+
+export function progressStateLabel(state: string): string {
+  switch (state) {
+    case "running":
+      return "执行中";
+    case "completed":
+      return "已完成";
+    case "failed":
+      return "失败";
+    case "unknown":
+      return "结果未知";
+    case "skipped":
+      return "已跳过";
+    case "stopped":
+      return "已停止";
+    case "partial":
+      return "部分完成";
+    default:
+      return "处理中";
+  }
+}
+
+export interface WalletMeta {
+  lootId: "CURRENCY_champion" | "CURRENCY_cosmetic" | "CURRENCY_mythic";
+  label: string;
+  fallbackIcon: string;
+}
+
+/** The three wallet currencies shown above the loot list. Icons are the
+ * verified game-data assets served through the LCU asset endpoint. */
+export const WALLET_META: WalletMeta[] = [
+  {
+    lootId: "CURRENCY_champion",
+    label: currencyLabel("CURRENCY_champion"),
+    fallbackIcon: "/lol-game-data/assets/ASSETS/Loot/currency_champion.png",
+  },
+  {
+    lootId: "CURRENCY_cosmetic",
+    label: currencyLabel("CURRENCY_cosmetic"),
+    fallbackIcon: "/lol-game-data/assets/ASSETS/Loot/currency_cosmetic.png",
+  },
+  {
+    lootId: "CURRENCY_mythic",
+    label: currencyLabel("CURRENCY_mythic"),
+    fallbackIcon: "/lol-game-data/assets/ASSETS/Loot/Mythic_Essence_490px.png",
+  },
+];

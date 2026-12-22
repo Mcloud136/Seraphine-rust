@@ -19,7 +19,7 @@ body {
 /* ---------------------------------------------------------------------------
  * Theme skins (design.md §3 / tokens.json). Components must reference the
  * semantic variables below — never the primitive palette directly.
- * The default skin is grok; the other skin only overrides what differs.
+ * The default skin is bat; the other skin only overrides what differs.
  * ------------------------------------------------------------------------- */
 :root {
   /* Shared interaction tokens: every skin inherits these from :root. */
@@ -92,6 +92,9 @@ body {
   --s-surface-glass: rgba(255, 255, 255, 0.82);
   --s-window-bg-scrim: linear-gradient(180deg, rgba(246, 242, 234, 0.78), rgba(246, 242, 234, 0.55));
   --s-nav-hover: rgba(0, 0, 0, 0.045);
+  --s-scrollbar-track: transparent;
+  --s-scrollbar-thumb: #d6c9b4;
+  --s-scrollbar-thumb-hover: #c9a227;
 }
 
 /* Grok 蝙蝠娘: the first dark skin. The palette is night violet with a light
@@ -157,6 +160,9 @@ body {
   --s-control-hover: rgba(255, 255, 255, 0.08);
   --s-control-active: rgba(255, 255, 255, 0.14);
   --s-dialog-scrim: rgba(0, 0, 0, 0.5);
+  --s-scrollbar-track: transparent;
+  --s-scrollbar-thumb: #463b66;
+  --s-scrollbar-thumb-hover: #a78bfa;
 }
 
 /* The 960px minimum window leaves 704px for the content area, which is
@@ -966,4 +972,91 @@ main [data-settings-grid] .fui-Textarea,
 main [data-settings-grid] .fui-Dropdown {
   min-width: 0;
   max-width: 100%;
+}
+
+
+/* Immersive scrollbars: the native Windows classic scrollbar clashes with the
+   skin palettes, so every scroller (content, sidebar, dialogs) uses a slim
+   rounded thumb in the active skin's accent colours with a transparent track. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--s-scrollbar-thumb, transparent) var(--s-scrollbar-track, transparent);
+}
+
+*::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+*::-webkit-scrollbar-track {
+  background: var(--s-scrollbar-track, transparent);
+}
+
+*::-webkit-scrollbar-thumb {
+  background: var(--s-scrollbar-thumb, rgba(128, 128, 128, 0.5));
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background-clip: padding-box;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: var(--s-scrollbar-thumb-hover, var(--s-scrollbar-thumb, rgba(128, 128, 128, 0.7)));
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+*::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+
+/* Number inputs in the loot page: replace the Windows spinner chrome with
+   the skin's control styling so the quantity field matches the theme. */
+input[type="number"] {
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+
+input[type="number"]::-webkit-inner-spin-button,
+input[type="number"]::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+/* Fluent Inputs inside the loot page inherit the skin surface and border. */
+.appContent .fui-Input {
+  background-color: var(--s-bg-surface-soft);
+  border-color: var(--s-border-strong);
+  border-radius: var(--c-control-radius, 10px);
+  color: var(--s-text-primary);
+}
+
+.appContent .fui-Input:hover {
+  border-color: var(--s-accent);
+}
+
+.appContent .fui-Input:focus-within {
+  border-color: var(--s-focus-ring);
+  box-shadow: 0 0 0 1px var(--s-focus-ring);
+}
+
+.appContent .fui-Input__contentBefore,
+.appContent .fui-Input__contentAfter {
+  color: var(--s-text-secondary);
+  font-size: 12px;
+}
+
+/* Quantity / threshold inputs in the loot page carry the same skin surface,
+   border and focus ring as the rest of the themed controls; the inner field
+   is centred so the number reads as the primary value. */
+.lootQuantityInput.fui-Input,
+.lootQuantityInput .fui-Input {
+  width: 100%;
+}
+
+.lootQuantityInput .fui-Input__input,
+.lootQuantityInput input {
+  text-align: center;
+  font-weight: 600;
+  color: var(--s-text-primary);
 }

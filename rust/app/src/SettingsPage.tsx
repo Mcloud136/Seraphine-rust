@@ -487,12 +487,12 @@ export default function SettingsPage({
           <Field label="主题">
             <Dropdown
               value={
-                SKINS[(draft.theme.skin as SkinId) ?? "miku"]?.label ??
-                "初音未来"
+                SKINS[(draft.theme.skin as SkinId) ?? "bat"]?.label ??
+                "Grok 蝙蝠娘"
               }
-              selectedOptions={[(draft.theme.skin as SkinId) ?? "miku"]}
+              selectedOptions={[(draft.theme.skin as SkinId) ?? "bat"]}
               onOptionSelect={(_, data) =>
-                updateTheme("skin", data.optionValue ?? "miku")
+                updateTheme("skin", data.optionValue ?? "bat")
               }
             >
               {(Object.keys(SKINS) as SkinId[]).map((id) => (

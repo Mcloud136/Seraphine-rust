@@ -173,6 +173,24 @@ impl WriteService {
                     format!("数量必须在 1..{MAX_ITEM_REPEAT} 之间"),
                 ));
             }
+            if matches!(kind, BatchKind::Upgrade | BatchKind::Open | BatchKind::Reroll)
+                && spec.repeat != 1
+            {
+                return Err(CoreError::loot(
+                    LOOT_INVALID_ITEM,
+                    match kind {
+                        BatchKind::Upgrade => "升级每次只能选择 1 个碎片",
+                        BatchKind::Open => "开启每次只能选择 1 个宝箱",
+                        _ => "三合一每个碎片只计 1 次",
+                    },
+                ));
+            }
+        }
+        if kind == BatchKind::Reroll && items.len() % 3 != 0 {
+            return Err(CoreError::loot(
+                LOOT_INVALID_ITEM,
+                "三合一需要 3 的倍数个可重随碎片",
+            ));
         }
         // Whole-batch lock, never wait: a second batch is rejected at once.
         let _guard = self
@@ -398,6 +416,42 @@ impl WriteService {
             };
             let mut item_recipes = HashMap::new();
             item_recipes.insert(item.loot_id.clone(), list_now);
+            if kind == BatchKind::Reroll {
+                for member in &item.group_loot_ids {
+                    if item_recipes.contains_key(member) {
+                        continue;
+                    }
+                    match loot::transport_recipes(transport, member).await {
+                        Ok(list) => {
+                            item_recipes.insert(member.clone(), list);
+                        }
+                        Err(error) => {
+                            results.push(LootItemResult {
+                                loot_id: item.loot_id.clone(),
+                                recipe_name: item.recipe_name.clone(),
+                                repeat: item.repeat,
+                                state: "failed".into(),
+                                detail: format!("读取配方失败：{error}"),
+                                count_before: item.count_before,
+                                count_after: None,
+                            });
+                            progress(LootProgress {
+                                batch_id: batch_id.to_string(),
+                                completed: index,
+                                total,
+                                current_loot_id: item.loot_id.clone(),
+                                state: "failed".into(),
+                                detail: format!("读取配方失败：{error}"),
+                            });
+                            stopped_early = true;
+                            break;
+                        }
+                    }
+                }
+                if stopped_early {
+                    break;
+                }
+            }
             let (item_quarantine, _) = self
                 .reconcile_quarantine_with(&map_now, unix_seconds() as i64)
                 .await?;
@@ -409,11 +463,15 @@ impl WriteService {
                 enabled: true,
                 quarantined: item_quarantine,
             };
-            let item_plan = loot::plan_batch(
-                &item_context,
-                kind,
-                &[LootCraftSpec::new(&item.loot_id, item.repeat)],
-            );
+            let item_specs: Vec<LootCraftSpec> = if kind == BatchKind::Reroll {
+                item.group_loot_ids
+                    .iter()
+                    .map(|member| LootCraftSpec::new(member, 1))
+                    .collect()
+            } else {
+                vec![LootCraftSpec::new(&item.loot_id, item.repeat)]
+            };
+            let item_plan = loot::plan_batch(&item_context, kind, &item_specs);
             let Some(current_item) = item_plan.items.first() else {
                 let (code, reason) = item_plan
                     .rejected
@@ -593,6 +651,38 @@ impl WriteService {
                         format!("隔离记录无法写入：{error}"),
                     ));
                 }
+                // Reroll consumes several shards at once: also quarantine the
+                // other two members so a crash cannot be bypassed by crafting
+                // with one of them as the owner.
+                if kind == BatchKind::Reroll {
+                    for member in &current_item.group_loot_ids {
+                        if member == &current_item.loot_id {
+                            continue;
+                        }
+                        let mut member_item = current_item.clone();
+                        member_item.loot_id = member.clone();
+                        member_item.recipe_name = current_item.recipe_name.clone();
+                        member_item.consume = vec![loot::ConsumeView {
+                            loot_name: member.clone(),
+                            quantity: 1,
+                        }];
+                        member_item.count_before = map_now
+                            .get(member)
+                            .and_then(|entry| entry.get("count"))
+                            .and_then(Value::as_u64)
+                            .unwrap_or(0);
+                        if let Err(error) =
+                            self.add_quarantine_checked(&member_item, &operation_id, &wallet_now)
+                        {
+                            guards.remove(&guard_key);
+                            let _ = persist_locked(&self.path, &guards);
+                            return Err(CoreError::loot(
+                                LOOT_STALE_STATE,
+                                format!("隔离记录无法写入：{error}"),
+                            ));
+                        }
+                    }
+                }
             }
             // POST, then judge: response is primary evidence; readback is the
             // fallback when the response is missing or inconclusive.
@@ -603,6 +693,31 @@ impl WriteService {
             let mut explicit_4xx = false;
             let mut _transport_message = String::new();
             match &response {
+                Ok(value) if kind == BatchKind::Reroll => {
+                    // Reroll consumes the three named shards; the random result
+                    // is not predictable, so the response confirms when every
+                    // consumed shard is reported as removed (or the added
+                    // result appears). Use the removed side only.
+                    let evidence_repeat = 1;
+                    let _ = evidence_repeat;
+                    match loot::verify_craft_response(
+                        value,
+                        &current_item.consume,
+                        &[],
+                        current_item.repeat,
+                    ) {
+                        CraftEvidence::Confirmed => {
+                            confirmed = true;
+                            detail = "响应确认".to_string();
+                        }
+                        CraftEvidence::Contradicted(reason) => {
+                            detail = format!("响应与预期不符：{reason}");
+                        }
+                        CraftEvidence::Inconclusive(reason) => {
+                            detail = format!("响应无法判定：{reason}");
+                        }
+                    }
+                }
                 Ok(value) => match loot::verify_craft_response(
                     value,
                     &current_item.consume,
@@ -641,7 +756,11 @@ impl WriteService {
                             &map_now,
                             &after_map,
                             &current_item.consume,
-                            &current_item.produce,
+                            if kind == BatchKind::Reroll {
+                                &[]
+                            } else {
+                                &current_item.produce
+                            },
                             current_item.repeat,
                         ) {
                             confirmed = true;
@@ -684,6 +803,9 @@ impl WriteService {
             };
             if confirmed {
                 self.clear_quarantine(&item.loot_id);
+                for member in &current_item.group_loot_ids {
+                    self.clear_quarantine(member);
+                }
                 self.update_guard_full(
                     &guard_key,
                     &request_hash,

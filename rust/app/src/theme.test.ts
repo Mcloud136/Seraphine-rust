@@ -30,6 +30,7 @@ function config(theme: Partial<AppConfig["theme"]>): AppConfig {
 
 describe("resolveSkin", () => {
   it("falls back to the default skin for old configurations", () => {
+    expect(DEFAULT_SKIN).toBe("bat");
     expect(resolveSkin(config({}))).toBe(DEFAULT_SKIN);
     expect(resolveSkin(null)).toBe(DEFAULT_SKIN);
   });

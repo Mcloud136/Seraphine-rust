@@ -84,7 +84,7 @@ export const SKINS: Record<SkinId, SkinDefinition> = {
   },
 };
 
-export const DEFAULT_SKIN: SkinId = "grok";
+export const DEFAULT_SKIN: SkinId = "bat";
 const DEFAULT_THEME_RGB: Rgb = [0, 159, 170];
 const SKIN_STORAGE_KEY = "seraphine.skin";
 

@@ -555,8 +555,8 @@ fn skin_window_color(config: &AppConfig) -> Option<tauri::window::Color> {
     let (r, g, b) = match config.theme.skin.to_ascii_lowercase().as_str() {
         "grok" => (0xF6, 0xF2, 0xEA),
         "bat" => (0x14, 0x11, 0x1F),
-        // An unknown value falls back to the default skin.
-        _ => (0xF6, 0xF2, 0xEA),
+        // An unknown value falls back to the default skin (bat).
+        _ => (0x14, 0x11, 0x1F),
     };
     Some(tauri::window::Color(r, g, b, 0xFF))
 }
@@ -568,13 +568,13 @@ fn skin_window_color(config: &AppConfig) -> Option<tauri::window::Color> {
 /// `try_read` and silently yields `None` while a writer holds the lock, which
 /// would leave the window white for the whole cold start.
 ///
-/// A configuration that could not be read falls back to the default grok
+/// A configuration that could not be read falls back to the default bat
 /// canvas colour — a window that cannot know its skin must still not start
 /// white. `skin == "none"` still returns `None`, keeping the transparent path.
 fn startup_window_color(config: Option<&AppConfig>) -> Option<tauri::window::Color> {
     match config {
         Some(config) => skin_window_color(config),
-        None => Some(tauri::window::Color(0xF6, 0xF2, 0xEA, 0xFF)),
+        None => Some(tauri::window::Color(0x14, 0x11, 0x1F, 0xFF)),
     }
 }
 
@@ -3556,10 +3556,10 @@ mod window_config_tests {
     /// a writer holds the lock.
     #[test]
     fn startup_colour_never_leaves_the_window_white() {
-        // No configuration at all: the default grok canvas colour.
+        // No configuration at all: the default bat canvas colour.
         assert_eq!(
             startup_window_color(None),
-            Some(tauri::window::Color(0xF6, 0xF2, 0xEA, 0xFF))
+            Some(tauri::window::Color(0x14, 0x11, 0x1F, 0xFF))
         );
 
         // A known skin keeps its own colour …
@@ -3570,11 +3570,11 @@ mod window_config_tests {
             Some(tauri::window::Color(0x14, 0x11, 0x1F, 0xFF))
         );
 
-        // … and an unknown value falls back to the default skin.
+        // … and an unknown value falls back to the default skin (bat).
         config.theme.skin = "miku".into();
         assert_eq!(
             startup_window_color(Some(&config)),
-            Some(tauri::window::Color(0xF6, 0xF2, 0xEA, 0xFF))
+            Some(tauri::window::Color(0x14, 0x11, 0x1F, 0xFF))
         );
 
         // … and "none" still leaves the transparent path alone.

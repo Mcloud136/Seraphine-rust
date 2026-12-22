@@ -11,7 +11,14 @@
 //!   where the essence slot quantity equals `upgradeEssenceValue` and the
 //!   recipe display category is the item's `displayCategories`. The client
 //!   exposes the permanent result as `playerLoot.upgradeLootName`; the recipe
-//!   itself carries no `outputs`.
+//!   itself carries no `outputs`. Only one shard per request (repeat=1): the
+//!   live client answers repeat>1 on upgrades with HTTP 500.
+//! * **Profile O (open)**: `type == OPEN`, one slot holding the chest itself
+//!   with quantity 1, singleOpen false. Used for one-click chest opening.
+//! * **Profile R (reroll)**: `type == REROLL`, whitelisted
+//!   `CHAMPION_reroll` / `SKIN_reroll`, three slots of quantity 1; the craft
+//!   body lists the three selected shard ids in slot order (three shards in,
+//!   one random permanent out).
 //!
 //! Everything in this module except `fetch_*` and `overview`/`recipes` is a
 //! pure function so the write path can reuse the same validation.
@@ -59,6 +66,9 @@ pub const ASSET_PREFIX_LOOT_ICONS: &str = "/fe/lol-loot/assets/";
 /// two slots (shard + essence), type UPGRADE, outputs []. Other recipe names
 /// stay read-only until separately verified and whitelisted here.
 const UPGRADE_RECIPE_NAMES: [&str; 2] = ["CHAMPION_upgrade", "SKIN_upgrade"];
+/// Reroll recipes confirmed against the live client: type REROLL, three slots
+/// of quantity 1, outputs [].
+const REROLL_RECIPE_NAMES: [&str; 2] = ["CHAMPION_reroll", "SKIN_reroll"];
 
 const ESSENCE_CURRENCY_CHAMPION: &str = "CURRENCY_champion";
 const ESSENCE_CURRENCY_COSMETIC: &str = "CURRENCY_cosmetic";
@@ -172,6 +182,14 @@ pub struct LootItemView {
     /// against the live recipe during preview/execute.
     pub upgrade_eligible: bool,
     pub upgrade_reasons: Vec<String>,
+    /// OPEN recipe detected during the overview read (single-slot chest).
+    #[serde(default)]
+    pub open_eligible: bool,
+    #[serde(default)]
+    pub open_recipe_name: String,
+    /// REROLL (三合一) possible: shard category with at least three shards.
+    #[serde(default)]
+    pub reroll_eligible: bool,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -242,6 +260,8 @@ pub struct LootRecipes {
 pub enum BatchKind {
     Disenchant,
     Upgrade,
+    Open,
+    Reroll,
 }
 
 impl BatchKind {
@@ -249,6 +269,8 @@ impl BatchKind {
         match self {
             Self::Disenchant => "disenchant",
             Self::Upgrade => "upgrade",
+            Self::Open => "open",
+            Self::Reroll => "reroll",
         }
     }
 
@@ -256,6 +278,8 @@ impl BatchKind {
         match value {
             "disenchant" | "Disenchant" => Some(Self::Disenchant),
             "upgrade" | "Upgrade" => Some(Self::Upgrade),
+            "open" | "Open" => Some(Self::Open),
+            "reroll" | "Reroll" => Some(Self::Reroll),
             _ => None,
         }
     }
@@ -313,6 +337,9 @@ pub struct PlanItem {
     /// (disenchant: `[lootId]`; upgrade: `[lootId, essenceLootName]`), which
     /// is what the client's own recipe UI sends.
     pub craft_body: Vec<String>,
+    /// Reroll groups: every shard id taking part in the three-in craft.
+    #[serde(default)]
+    pub group_loot_ids: Vec<String>,
     pub high_risk: bool,
     pub value: u64,
 }
@@ -512,20 +539,124 @@ pub fn normalize_loot_asset_path(raw: &str) -> Option<String> {
     Some(raw.to_string())
 }
 
+/// Official Simplified-Chinese display names for loot entries whose live map
+/// carries no `localizedName`/`itemDesc` (currencies, keys and generic chests),
+/// read from the zh_CN client loot data (CommunityDragon
+/// `zh_cn/v1/loot.json`): 蓝色精萃 / 橙色精萃 / 神话精萃, 海克斯科技钥匙,
+/// 英雄成就宝箱.
+pub fn known_loot_name(loot_id: &str) -> Option<&'static str> {
+    match loot_id {
+        "CURRENCY_champion" => Some("蓝色精萃"),
+        "CURRENCY_cosmetic" => Some("橙色精萃"),
+        "CURRENCY_mythic" => Some("神话精萃"),
+        "MATERIAL_key" => Some("海克斯科技钥匙"),
+        "CHEST_champion_mastery" => Some("英雄成就宝箱"),
+        _ => None,
+    }
+}
+
+/// Game-data icon paths for the entries whose client tile path points at the
+/// `/fe/lol-loot/assets/...` route, which the LCU HTTP server does not serve.
+/// All paths were fetched successfully through the LCU asset endpoint.
+pub fn known_loot_icon_paths(loot_id: &str) -> &'static [&'static str] {
+    match loot_id {
+        "CURRENCY_champion" => &[concat!(
+            "/lol-game-data/assets/ASSETS/Loot/",
+            "currency_champion.png"
+        )],
+        "CURRENCY_cosmetic" => &[concat!(
+            "/lol-game-data/assets/ASSETS/Loot/",
+            "currency_cosmetic.png"
+        )],
+        "CURRENCY_mythic" => &[concat!(
+            "/lol-game-data/assets/ASSETS/Loot/",
+            "Mythic_Essence_490px.png"
+        )],
+        "MATERIAL_key" => &[concat!(
+            "/lol-game-data/assets/ASSETS/Loot/",
+            "hextechkey_490x490reward.png"
+        )],
+        "CHEST_champion_mastery" => &[concat!(
+            "/lol-game-data/assets/ASSETS/Loot/",
+            "chest_generic.png"
+        )],
+        _ => &[],
+    }
+}
+
+/// Human-readable Chinese label for a loot item type.
+pub fn loot_type_label(loot_type: &str) -> &str {
+    match loot_type {
+        "CHAMPION_RENTAL" => "英雄碎片",
+        "SKIN_RENTAL" => "皮肤碎片",
+        "WARDSKIN_RENTAL" => "守卫皮肤碎片",
+        "EMOTE_RENTAL" => "表情碎片",
+        "STATSTONE_SHARD" => "永恒星碑碎片",
+        "CHAMPION" => "永久英雄",
+        "SKIN" => "永久皮肤",
+        "WARDSKIN" => "永久守卫皮肤",
+        "EMOTE" => "永久表情",
+        "STATSTONE" => "永恒星碑",
+        "COMPANION" => "小小英雄",
+        "SUMMONERICON" => "召唤师图标",
+        "CHEST" => "宝箱",
+        "MATERIAL" => "材料",
+        "CURRENCY" => "货币",
+        "BOOST" => "加成",
+        "NEXUS_FINISHER" => "终结特效",
+        "TFT_DAMAGE_SKIN" => "小小英雄特效",
+        "TFT_MAP_SKIN" => "棋盘皮肤",
+        "TOURNAMENTLOGO" => "赛事标志",
+        other => other,
+    }
+}
+
+/// Human-readable Chinese label for a recipe type.
+pub fn recipe_type_label(recipe_type: &str) -> &str {
+    match recipe_type {
+        "DISENCHANT" => "分解",
+        "UPGRADE" => "升级",
+        "REROLL" => "重随",
+        "OPEN" => "开启",
+        "REDEEM" => "兑换",
+        other => other,
+    }
+}
+
+fn tag_label(tag: &str) -> &str {
+    match tag {
+        "nodisenchant" | "no_disenchant" => "禁止分解",
+        "prestige" => "至臻",
+        "noreroll" | "no_reroll" => "禁止重随",
+        other => other,
+    }
+}
+
 /// Builds the ordered list of icon candidates for a loot item.
 ///
-/// Only paths passing `normalize_loot_asset_path` are kept. When the client
-/// points at the loot-icon route, the matching game-data loot icon
+/// Only paths passing `normalize_loot_asset_path` are kept. Known currency,
+/// key and generic chest entries use verified game-data icons first; when the
+/// client points at the loot-icon route, the matching game-data loot icon
 /// (`/lol-game-data/assets/ASSETS/Loot/<file>`) is tried as a fallback; the
 /// reward artwork paths (skin/champion art under `/lol-game-data/assets/`)
 /// stay as reported by the client.
-pub fn loot_icon_candidates(tile_raw: &str, splash_raw: &str) -> Vec<String> {
+pub fn loot_icon_candidates(loot_id: &str, tile_raw: &str, splash_raw: &str) -> Vec<String> {
     let mut paths = Vec::new();
     let mut push = |candidate: String| {
         if !candidate.is_empty() && !paths.contains(&candidate) {
             paths.push(candidate);
         }
     };
+    for raw in known_loot_icon_paths(loot_id) {
+        if normalize_loot_asset_path(raw).is_some() {
+            push((*raw).to_string());
+        }
+    }
+    // Known entries already carry a verified icon: do not append the client's
+    // 404 `/fe` paths (which would only log noise and slow the fallback).
+    if !known_loot_icon_paths(loot_id).is_empty() {
+        return paths;
+    }
     for raw in [tile_raw, splash_raw] {
         let Some(clean) = normalize_loot_asset_path(raw) else {
             continue;
@@ -554,7 +685,10 @@ pub fn is_permanent_type(loot_type: &str) -> bool {
 pub fn classify_disenchant(item: &LootItemView) -> (bool, Vec<String>) {
     let mut reasons = Vec::new();
     if !DISENCHANT_TYPES.contains(&item.loot_type.as_str()) {
-        reasons.push(format!("物品类型 {} 不支持分解", item.loot_type));
+        reasons.push(format!(
+            "物品类型「{}」不支持分解",
+            loot_type_label(&item.loot_type)
+        ));
     }
     if item.disenchant_recipe_name.is_empty() || item.disenchant_recipe_name == "无" {
         reasons.push("客户端未提供分解配方".into());
@@ -564,7 +698,7 @@ pub fn classify_disenchant(item: &LootItemView) -> (bool, Vec<String>) {
     }
     for tag in &item.tags {
         if NO_DISENCHANT_TAGS.contains(&tag.as_str()) {
-            reasons.push(format!("含禁止分解标签：{tag}"));
+            reasons.push(format!("含禁止分解标签：{}", tag_label(tag)));
         }
     }
     if item.count == 0 {
@@ -582,11 +716,14 @@ pub fn classify_upgrade(item: &LootItemView) -> (bool, Vec<String>) {
     if item.upgrade_loot_name.is_empty() {
         reasons.push("客户端未提供升级产物".into());
     } else if !DISENCHANT_TYPES.contains(&item.loot_type.as_str()) {
-        reasons.push(format!("物品类型 {} 不支持升级", item.loot_type));
+        reasons.push(format!(
+            "物品类型「{}」不支持升级",
+            loot_type_label(&item.loot_type)
+        ));
     }
     for tag in &item.tags {
         if NO_DISENCHANT_TAGS.contains(&tag.as_str()) {
-            reasons.push(format!("含禁止升级标签：{tag}"));
+            reasons.push(format!("含禁止升级标签：{}", tag_label(tag)));
         }
     }
     if item.upgrade_essence_name.is_empty() {
@@ -611,15 +748,21 @@ pub fn build_item_view(raw: &Value) -> Option<LootItemView> {
     let splash_raw = read_string(raw, "splashPath");
     let tile_path = normalize_loot_asset_path(&tile_raw).unwrap_or_default();
     let splash_path = normalize_loot_asset_path(&splash_raw).unwrap_or_default();
-    let icon_paths = loot_icon_candidates(&tile_raw, &splash_raw);
+    let icon_paths = loot_icon_candidates(&loot_id, &tile_raw, &splash_raw);
+    let known_name = known_loot_name(&loot_id).unwrap_or_default().to_string();
     let mut view = LootItemView {
         loot_id,
         name: {
             let name = read_string(raw, "localizedName");
-            if name.is_empty() {
-                read_string(raw, "itemDesc")
-            } else {
+            if !name.is_empty() {
                 name
+            } else {
+                let fallback = read_string(raw, "itemDesc");
+                if !fallback.is_empty() {
+                    fallback
+                } else {
+                    known_name
+                }
             }
         },
         description: read_string(raw, "localizedDescription"),
@@ -649,6 +792,9 @@ pub fn build_item_view(raw: &Value) -> Option<LootItemView> {
         disenchant_reasons: Vec::new(),
         upgrade_eligible: false,
         upgrade_reasons: Vec::new(),
+        open_eligible: false,
+        open_recipe_name: String::new(),
+        reroll_eligible: false,
     };
     let (disenchant_eligible, disenchant_reasons) = classify_disenchant(&view);
     let (upgrade_eligible, upgrade_reasons) = classify_upgrade(&view);
@@ -781,14 +927,20 @@ pub fn validate_disenchant_recipe(
         reasons.push("配方名称与客户端分解配方不一致".into());
     }
     if recipe_type != "DISENCHANT" {
-        reasons.push(format!("配方类型 {recipe_type} 不是分解"));
+        reasons.push(format!(
+            "配方类型「{}」不是分解",
+            recipe_type_label(&recipe_type)
+        ));
     }
     if !is_rental_or_shard_allowed(&item.loot_type) {
-        reasons.push(format!("物品类型 {} 不允许分解", item.loot_type));
+        reasons.push(format!(
+            "物品类型「{}」不允许分解",
+            loot_type_label(&item.loot_type)
+        ));
     }
     for tag in &item.tags {
         if NO_DISENCHANT_TAGS.contains(&tag.as_str()) {
-            reasons.push(format!("含禁止分解标签：{tag}"));
+            reasons.push(format!("含禁止分解标签：{}", tag_label(tag)));
         }
     }
     if read_bool(recipe, "singleOpen") {
@@ -840,17 +992,23 @@ pub fn validate_upgrade_recipe(
     if !valid_identifier(&recipe_name) {
         reasons.push("配方名称含有非法字符".into());
     } else if !UPGRADE_RECIPE_NAMES.contains(&recipe_name.as_str()) {
-        reasons.push(format!("升级配方 {recipe_name} 不在已确认白名单内"));
+        reasons.push("升级配方不在已确认白名单内".into());
     }
     if recipe_type != "UPGRADE" {
-        reasons.push(format!("配方类型 {recipe_type} 不是升级"));
+        reasons.push(format!(
+            "配方类型「{}」不是升级",
+            recipe_type_label(&recipe_type)
+        ));
     }
     if !DISENCHANT_TYPES.contains(&item.loot_type.as_str()) {
-        reasons.push(format!("物品类型 {} 不支持升级", item.loot_type));
+        reasons.push(format!(
+            "物品类型「{}」不支持升级",
+            loot_type_label(&item.loot_type)
+        ));
     }
     for tag in &item.tags {
         if NO_DISENCHANT_TAGS.contains(&tag.as_str()) {
-            reasons.push(format!("含禁止升级标签：{tag}"));
+            reasons.push(format!("含禁止升级标签：{}", tag_label(tag)));
         }
     }
     if read_bool(recipe, "singleOpen") {
@@ -911,6 +1069,103 @@ pub fn validate_upgrade_recipe(
     (reasons.is_empty(), reasons)
 }
 
+/// Validates a live recipe against Profile O (open): type OPEN, one slot
+/// holding the requested chest itself with quantity 1, not singleOpen, and no
+/// declared outputs (the client reveals the contents on open).
+pub fn validate_open_recipe(
+    item: &LootItemView,
+    recipe: &Value,
+    requested_loot_id: &str,
+) -> (bool, Vec<String>) {
+    let mut reasons = Vec::new();
+    let recipe_name = read_string(recipe, "recipeName");
+    let recipe_type = read_string(recipe, "type");
+    if !valid_identifier(&recipe_name) {
+        reasons.push("配方名称含有非法字符".into());
+    }
+    if recipe_type != "OPEN" {
+        reasons.push(format!(
+            "配方类型「{}」不是开启",
+            recipe_type_label(&recipe_type)
+        ));
+    }
+    if item.loot_type != "CHEST" {
+        reasons.push(format!(
+            "物品类型「{}」不能开启",
+            loot_type_label(&item.loot_type)
+        ));
+    }
+    if read_bool(recipe, "singleOpen") {
+        reasons.push("开启配方不能是 singleOpen".into());
+    }
+    let slots = recipe_slots(recipe);
+    if slots.len() != 1 {
+        reasons.push(format!("开启配方槽位数应为 1，实际 {}", slots.len()));
+    } else {
+        let slot = &slots[0];
+        if slot.quantity != 1 {
+            reasons.push("开启配方槽位数量应为 1".into());
+        }
+        if slot.loot_ids.len() != 1
+            || slot.loot_ids[0] != requested_loot_id
+            || slot.loot_ids.first().map(String::as_str) != Some(item.loot_id.as_str())
+        {
+            reasons.push("开启配方槽位与请求物品不一致".into());
+        }
+    }
+    (reasons.is_empty(), reasons)
+}
+
+/// Validates a live recipe against Profile R (reroll / 三合一): whitelisted
+/// recipe name, type REROLL, three slots of quantity 1 whose candidate lists
+/// all contain the requested shard (the client lists every eligible shard in
+/// each slot), and no declared outputs.
+pub fn validate_reroll_recipe(
+    item: &LootItemView,
+    recipe: &Value,
+    requested_loot_id: &str,
+) -> (bool, Vec<String>) {
+    let mut reasons = Vec::new();
+    let recipe_name = read_string(recipe, "recipeName");
+    let recipe_type = read_string(recipe, "type");
+    if !valid_identifier(&recipe_name) {
+        reasons.push("配方名称含有非法字符".into());
+    } else if !REROLL_RECIPE_NAMES.contains(&recipe_name.as_str()) {
+        reasons.push("重随配方不在已确认白名单内".into());
+    }
+    if recipe_type != "REROLL" {
+        reasons.push(format!(
+            "配方类型「{}」不是重随",
+            recipe_type_label(&recipe_type)
+        ));
+    }
+    if !is_rental_or_shard_allowed(&item.loot_type) {
+        reasons.push(format!(
+            "物品类型「{}」不支持重随",
+            loot_type_label(&item.loot_type)
+        ));
+    }
+    for tag in &item.tags {
+        if NO_DISENCHANT_TAGS.contains(&tag.as_str()) {
+            reasons.push(format!("含禁止重随标签：{}", tag_label(tag)));
+        }
+    }
+    let slots = recipe_slots(recipe);
+    if slots.len() != 3 {
+        reasons.push(format!("重随配方槽位数应为 3，实际 {}", slots.len()));
+    } else {
+        for slot in &slots {
+            if slot.quantity != 1 {
+                reasons.push("重随配方槽位数量应为 1".into());
+            }
+            if !slot.loot_ids.iter().any(|id| id == requested_loot_id) {
+                reasons.push("重随配方候选中不含请求物品".into());
+            }
+        }
+    }
+    (reasons.is_empty(), reasons)
+}
+
 /// Converts the live recipes for one loot item into UI views with support
 /// classification.
 pub fn build_recipe_views(item: &LootItemView, raw_recipes: &[Value]) -> Vec<RecipeView> {
@@ -965,15 +1220,37 @@ pub fn build_recipe_views(item: &LootItemView, raw_recipes: &[Value]) -> Vec<Rec
                         Vec::new()
                     };
                     ("upgrade", ok, consume, produce)
+                } else if recipe_type == "OPEN" {
+                    let (ok, why) = validate_open_recipe(item, recipe, &item.loot_id);
+                    reasons = why;
+                    let consume = vec![ConsumeView {
+                        loot_name: item.loot_id.clone(),
+                        quantity: 1,
+                    }];
+                    ("open", ok, consume, Vec::new())
+                } else if recipe_type == "REROLL" {
+                    let (ok, why) = validate_reroll_recipe(item, recipe, &item.loot_id);
+                    reasons = why;
+                    let consume = if ok {
+                        vec![ConsumeView {
+                            loot_name: item.loot_id.clone(),
+                            quantity: 1,
+                        }]
+                    } else {
+                        Vec::new()
+                    };
+                    ("reroll", ok, consume, Vec::new())
                 } else {
-                    // REROLL, OPEN, REDEEM and any whitelisted-only family stay
-                    // read-only in the first release. A DISENCHANT recipe that
-                    // is not the item's own `disenchantRecipeName` is never
-                    // write-eligible either.
+                    // REDEEM and any unverified family stay read-only. A
+                    // DISENCHANT recipe that is not the item's own
+                    // `disenchantRecipeName` is never write-eligible either.
                     let (kind, reason) = match recipe_type.as_str() {
-                        "OPEN" | "REROLL" | "REDEEM" => (
+                        "REDEEM" => (
                             "read_only",
-                            format!("{recipe_type} 类配方首期仅展示，请在客户端操作"),
+                            format!(
+                                "{}类配方仅展示，请在客户端操作",
+                                recipe_type_label(&recipe_type)
+                            ),
                         ),
                         "DISENCHANT" => (
                             "read_only",
@@ -1037,8 +1314,11 @@ type ResolvedRecipe = (
 fn read_only_recipe_reason(recipes: &[Value], default: &str) -> String {
     for recipe in recipes {
         let recipe_type = read_string(recipe, "type");
-        if matches!(recipe_type.as_str(), "OPEN" | "REROLL" | "REDEEM") {
-            return format!("{recipe_type} 类配方首期仅展示，请在客户端操作");
+        if recipe_type == "REDEEM" {
+            return format!(
+                "{}类配方仅展示，请在客户端操作",
+                recipe_type_label(&recipe_type)
+            );
         }
     }
     default.to_string()
@@ -1152,6 +1432,76 @@ fn resolve_item_recipe(
             }
             Err((LOOT_NOT_ALLOWED.to_string(), last_reason))
         }
+        BatchKind::Open => {
+            let candidates: Vec<&Value> = recipes
+                .iter()
+                .filter(|recipe| read_string(recipe, "type") == "OPEN")
+                .collect();
+            if candidates.is_empty() {
+                return Err((
+                    LOOT_NOT_ALLOWED.to_string(),
+                    read_only_recipe_reason(recipes, "客户端未提供开启配方"),
+                ));
+            }
+            let mut last_reason = String::new();
+            let mut valid: Vec<&Value> = Vec::new();
+            for recipe in candidates {
+                let (ok, why) = validate_open_recipe(&item, recipe, loot_id);
+                if ok {
+                    valid.push(recipe);
+                }
+                last_reason = why.join("；");
+            }
+            if valid.len() > 1 {
+                return Err((
+                    LOOT_NOT_ALLOWED.to_string(),
+                    "存在多个开启配方，无法唯一确定".to_string(),
+                ));
+            }
+            if let Some(recipe) = valid.first().copied() {
+                let consume = vec![ConsumeView {
+                    loot_name: loot_id.to_string(),
+                    quantity: 1,
+                }];
+                return Ok((item, recipe.clone(), consume, Vec::new(), false));
+            }
+            Err((LOOT_NOT_ALLOWED.to_string(), last_reason))
+        }
+        BatchKind::Reroll => {
+            let candidates: Vec<&Value> = recipes
+                .iter()
+                .filter(|recipe| read_string(recipe, "type") == "REROLL")
+                .collect();
+            if candidates.is_empty() {
+                return Err((
+                    LOOT_NOT_ALLOWED.to_string(),
+                    read_only_recipe_reason(recipes, "客户端未提供重随配方"),
+                ));
+            }
+            let mut last_reason = String::new();
+            let mut valid: Vec<&Value> = Vec::new();
+            for recipe in candidates {
+                let (ok, why) = validate_reroll_recipe(&item, recipe, loot_id);
+                if ok {
+                    valid.push(recipe);
+                }
+                last_reason = why.join("；");
+            }
+            if valid.len() > 1 {
+                return Err((
+                    LOOT_NOT_ALLOWED.to_string(),
+                    "存在多个重随配方，无法唯一确定".to_string(),
+                ));
+            }
+            if let Some(recipe) = valid.first().copied() {
+                let consume = vec![ConsumeView {
+                    loot_name: loot_id.to_string(),
+                    quantity: 1,
+                }];
+                return Ok((item, recipe.clone(), consume, Vec::new(), false));
+            }
+            Err((LOOT_NOT_ALLOWED.to_string(), last_reason))
+        }
     }
 }
 
@@ -1210,6 +1560,175 @@ fn merge_consume(target: &mut Vec<ConsumeView>, delta: &ConsumeView) {
     }
 }
 
+/// Plans a reroll (三合一) batch: specs are grouped into sets of three shards of
+/// the same family, each group becoming one craft (three shards in, one random
+/// permanent out). Every shard must be reroll-eligible with the same recipe.
+fn plan_reroll_batch(
+    context: &PlanContext,
+    specs: &[LootCraftSpec],
+    wallet: LootWallet,
+    mut plan: CraftPlan,
+) -> CraftPlan {
+    if specs.len() % 3 != 0 {
+        plan.rejected.push(RejectedPlanItem {
+            loot_id: String::new(),
+            code: LOOT_INSUFFICIENT.into(),
+            reason: "三合一需要 3 的倍数个可重随碎片".into(),
+        });
+        plan.can_execute = false;
+        plan.reason = "三合一需要 3 个碎片为一组".into();
+        return plan;
+    }
+    let mut seen = HashSet::new();
+    for spec in specs {
+        let loot_id = spec.loot_id.trim();
+        if !seen.insert(loot_id.to_string()) {
+            plan.rejected.push(RejectedPlanItem {
+                loot_id: loot_id.to_string(),
+                code: LOOT_DUPLICATE_ITEM.into(),
+                reason: "同一批次中物品重复".into(),
+            });
+        } else if spec.repeat != 1 {
+            plan.rejected.push(RejectedPlanItem {
+                loot_id: loot_id.to_string(),
+                code: LOOT_INVALID_ITEM.into(),
+                reason: "三合一每个碎片只计 1 次".into(),
+            });
+        }
+    }
+    if !plan.rejected.is_empty() {
+        plan.can_execute = false;
+        plan.reason = "存在无法执行的项目".into();
+        return plan;
+    }
+    let mut item_hashes = Vec::new();
+    let mut per_item_fail = false;
+    for group in specs.chunks(3) {
+        let ids: Vec<String> = group
+            .iter()
+            .map(|spec| spec.loot_id.trim().to_string())
+            .collect();
+        let mut resolved: Vec<(LootItemView, Value)> = Vec::new();
+        let mut group_reasons: Vec<String> = Vec::new();
+        for id in &ids {
+            match resolve_item_recipe(context, id, BatchKind::Reroll) {
+                Ok((item, recipe, _, _, _)) => resolved.push((item, recipe)),
+                Err((code, reason)) => {
+                    plan.rejected.push(RejectedPlanItem {
+                        loot_id: id.clone(),
+                        code,
+                        reason: reason.clone(),
+                    });
+                    group_reasons.push(reason);
+                    per_item_fail = true;
+                }
+            }
+        }
+        if resolved.len() != 3 {
+            continue;
+        }
+        let recipe_name = read_string(&resolved[0].1, "recipeName");
+        if resolved
+            .iter()
+            .any(|(_, recipe)| read_string(recipe, "recipeName") != recipe_name)
+        {
+            plan.rejected.push(RejectedPlanItem {
+                loot_id: ids[0].clone(),
+                code: LOOT_MIXED_BATCH.into(),
+                reason: "同一组三合一必须是同一类碎片".into(),
+            });
+            per_item_fail = true;
+            continue;
+        }
+        let consume: Vec<ConsumeView> = ids
+            .iter()
+            .map(|id| ConsumeView {
+                loot_name: id.clone(),
+                quantity: 1,
+            })
+            .collect();
+        let recipe_signature = canonical_recipe_signature(&resolved[0].1);
+        let owner = &resolved[0].0;
+        let hash = plan_item_hash(
+            &owner.loot_id,
+            &recipe_name,
+            1,
+            owner.count,
+            &resolved[0].1,
+            &consume,
+            &[],
+        );
+        let value: u64 = resolved.iter().map(|(item, _)| item.value).sum();
+        let high_risk = value >= HIGH_RISK_VALUE;
+        plan.total_value = plan.total_value.saturating_add(value);
+        plan.high_risk |= high_risk;
+        for entry in &consume {
+            merge_consume(&mut plan.total_consume, entry);
+        }
+        item_hashes.push(hash.clone());
+        plan.items.push(PlanItem {
+            loot_id: owner.loot_id.clone(),
+            recipe_name,
+            kind: BatchKind::Reroll.as_str().to_string(),
+            repeat: 1,
+            count_before: owner.count,
+            max_repeat: owner.count,
+            consume,
+            produce: Vec::new(),
+            recipe_signature,
+            item_hash: hash,
+            craft_body: ids.clone(),
+            group_loot_ids: ids,
+            high_risk,
+            value,
+        });
+    }
+    for item in &plan.items {
+        for member in &item.group_loot_ids {
+            if context.quarantined.contains(member) {
+                plan.rejected.push(RejectedPlanItem {
+                    loot_id: member.clone(),
+                    code: LOOT_OUTCOME_UNKNOWN.into(),
+                    reason: "该物品上次操作结果未知，正在隔离核对".into(),
+                });
+                per_item_fail = true;
+            }
+        }
+    }
+    if !context.enabled {
+        plan.rejected.push(RejectedPlanItem {
+            loot_id: String::new(),
+            code: LOOT_DISABLED.into(),
+            reason: "客户端战利品功能未启用".into(),
+        });
+        per_item_fail = true;
+    }
+    if !context.phase_allowed {
+        plan.rejected.push(RejectedPlanItem {
+            loot_id: String::new(),
+            code: LOOT_BLOCKED_PHASE.into(),
+            reason: context
+                .phase_reason
+                .clone()
+                .unwrap_or_else(|| "当前游戏阶段不允许操作".into()),
+        });
+        per_item_fail = true;
+    }
+    plan.can_execute = !per_item_fail && !plan.items.is_empty();
+    plan.plan_hash = if per_item_fail {
+        String::new()
+    } else {
+        plan_hash(&item_hashes)
+    };
+    if plan.can_execute {
+        plan.reason = "预览通过，可执行".into();
+    } else if plan.reason.is_empty() {
+        plan.reason = "存在无法执行的项目".into();
+    }
+    let _ = wallet;
+    plan
+}
+
 /// Plans a batch purely from a snapshot: validates every item against its live
 /// recipes, enforces uniqueness / homogeneity / limits / affordability, and
 /// computes the aggregate plan hash. Never performs I/O and can therefore not
@@ -1236,17 +1755,19 @@ pub fn plan_batch(context: &PlanContext, kind: BatchKind, specs: &[LootCraftSpec
                 plan.rejected.push(RejectedPlanItem {
                     loot_id: spec.loot_id.trim().to_string(),
                     code: LOOT_MIXED_BATCH.into(),
-                    reason: "同一批次只能包含分解或升级中的一种操作".into(),
+                    reason: "同一批次只能包含同一种操作".into(),
                 });
                 plan.reason = "存在混批项目".into();
                 return plan;
             }
         }
     }
+    if kind == BatchKind::Reroll {
+        return plan_reroll_batch(context, specs, wallet, plan);
+    }
     let mut seen = std::collections::HashSet::new();
     let mut item_hashes = Vec::new();
     let mut per_item_fail = false;
-    let mut aggregated_consume: Vec<ConsumeView> = Vec::new();
     for spec in specs {
         let loot_id = spec.loot_id.trim();
         if !seen.insert(loot_id.to_string()) {
@@ -1263,6 +1784,26 @@ pub fn plan_batch(context: &PlanContext, kind: BatchKind, specs: &[LootCraftSpec
                 loot_id: loot_id.to_string(),
                 code: LOOT_INVALID_ITEM.into(),
                 reason: format!("数量必须在 1..{MAX_ITEM_REPEAT} 之间"),
+            });
+            per_item_fail = true;
+            continue;
+        }
+        // Upgrades are one shard per request: the live client answers
+        // repeat>1 with HTTP 500. Opening is single-item too; reroll counts
+        // each selected shard once.
+        if matches!(
+            kind,
+            BatchKind::Upgrade | BatchKind::Open | BatchKind::Reroll
+        ) && spec.repeat != 1
+        {
+            plan.rejected.push(RejectedPlanItem {
+                loot_id: loot_id.to_string(),
+                code: LOOT_INVALID_ITEM.into(),
+                reason: match kind {
+                    BatchKind::Upgrade => "升级每次只能选择 1 个碎片".into(),
+                    BatchKind::Open => "开启每次只能选择 1 个宝箱".into(),
+                    _ => "三合一每个碎片只计 1 次".into(),
+                },
             });
             per_item_fail = true;
             continue;
@@ -1299,7 +1840,6 @@ pub fn plan_batch(context: &PlanContext, kind: BatchKind, specs: &[LootCraftSpec
                 for entry in &consume {
                     let mut scaled = entry.clone();
                     scaled.quantity = scaled.quantity.saturating_mul(spec.repeat as u64);
-                    merge_consume(&mut aggregated_consume, &scaled);
                     merge_consume(&mut plan.total_consume, &scaled);
                 }
                 for entry in &produce {
@@ -1309,10 +1849,11 @@ pub fn plan_batch(context: &PlanContext, kind: BatchKind, specs: &[LootCraftSpec
                 }
                 plan.high_risk |= high_risk;
                 let craft_body = match kind {
-                    BatchKind::Disenchant => vec![loot_id.to_string()],
+                    BatchKind::Disenchant | BatchKind::Open => vec![loot_id.to_string()],
                     BatchKind::Upgrade => {
                         vec![loot_id.to_string(), item.upgrade_essence_name.clone()]
                     }
+                    BatchKind::Reroll => Vec::new(),
                 };
                 plan.items.push(PlanItem {
                     loot_id: loot_id.to_string(),
@@ -1326,6 +1867,7 @@ pub fn plan_batch(context: &PlanContext, kind: BatchKind, specs: &[LootCraftSpec
                     recipe_signature,
                     item_hash: hash,
                     craft_body,
+                    group_loot_ids: Vec::new(),
                     high_risk,
                     value: item.value,
                 });
@@ -1350,8 +1892,10 @@ pub fn plan_batch(context: &PlanContext, kind: BatchKind, specs: &[LootCraftSpec
                     loot_id: entry.loot_name.clone(),
                     code: LOOT_INSUFFICIENT.into(),
                     reason: format!(
-                        "{} 余额 {} 不足 {}",
-                        entry.loot_name, balance, entry.quantity
+                        "{}余额不足：当前 {}，需要 {}",
+                        known_loot_name(&entry.loot_name).unwrap_or("货币"),
+                        balance,
+                        entry.quantity
                     ),
                 });
                 per_item_fail = true;
@@ -1847,6 +2391,63 @@ pub async fn build_overview(
             items.push(view);
         }
     }
+    // Detect OPEN recipes (single-slot chests) and reroll availability from
+    // the live recipe list so the page can offer one-click open / 三合一.
+    let mut chest_ids: Vec<String> = items
+        .iter()
+        .filter(|item| item.loot_type == "CHEST")
+        .map(|item| item.loot_id.clone())
+        .collect();
+    chest_ids.truncate(64);
+    for loot_id in chest_ids {
+        if let Ok(recipes) = transport_recipes(transport, &loot_id).await {
+            if let Some(index) = items.iter().position(|item| item.loot_id == loot_id) {
+                let item = &items[index];
+                if let Some(recipe) = recipes
+                    .iter()
+                    .find(|recipe| read_string(recipe, "type") == "OPEN")
+                {
+                    let (ok, _) = validate_open_recipe(item, recipe, &loot_id);
+                    if ok {
+                        items[index].open_eligible = true;
+                        items[index].open_recipe_name = read_string(recipe, "recipeName");
+                    }
+                }
+            }
+        }
+    }
+    let mut reroll_sets: HashSet<String> = HashSet::new();
+    let mut shard_ids: Vec<String> = items
+        .iter()
+        .filter(|item| DISENCHANT_TYPES.contains(&item.loot_type.as_str()))
+        .map(|item| item.loot_id.clone())
+        .collect();
+    shard_ids.truncate(64);
+    for loot_id in shard_ids {
+        if let Ok(recipes) = transport_recipes(transport, &loot_id).await {
+            if let Some(index) = items.iter().position(|item| item.loot_id == loot_id) {
+                let item = &items[index];
+                if recipes.iter().any(|recipe| {
+                    let (ok, _) = validate_reroll_recipe(item, recipe, &loot_id);
+                    ok
+                }) {
+                    reroll_sets.insert(item.loot_type.clone());
+                }
+            }
+        }
+    }
+    let mut family_counts: std::collections::HashMap<String, u64> =
+        std::collections::HashMap::new();
+    for item in &items {
+        if item.disenchant_eligible {
+            *family_counts.entry(item.loot_type.clone()).or_insert(0) += item.count;
+        }
+    }
+    for item in &mut items {
+        if reroll_sets.contains(&item.loot_type) && item.disenchant_eligible {
+            item.reroll_eligible = family_counts.get(&item.loot_type).copied().unwrap_or(0) >= 3;
+        }
+    }
     items.sort_by(|a, b| {
         b.count
             .cmp(&a.count)
@@ -2024,6 +2625,67 @@ mod tests {
     }
 
     #[test]
+    fn known_entries_get_official_names_and_verified_icons() {
+        assert_eq!(known_loot_name("CURRENCY_champion"), Some("蓝色精萃"));
+        assert_eq!(known_loot_name("CURRENCY_cosmetic"), Some("橙色精萃"));
+        assert_eq!(known_loot_name("CURRENCY_mythic"), Some("神话精萃"));
+        assert_eq!(known_loot_name("MATERIAL_key"), Some("海克斯科技钥匙"));
+        assert_eq!(
+            known_loot_name("CHEST_champion_mastery"),
+            Some("英雄成就宝箱")
+        );
+        assert_eq!(known_loot_name("CHAMPION_RENTAL_90001"), None);
+
+        // The live map carries no localizedName/itemDesc for these entries;
+        // the view falls back to the verified Chinese name.
+        let mut raw = json!({
+            "lootId": "CURRENCY_champion",
+            "type": "CURRENCY",
+            "count": 12000,
+            "localizedName": "",
+            "itemDesc": "",
+            "tilePath": "/fe/lol-loot/assets/loot_item_icons/currency_champion.png",
+            "splashPath": "/fe/lol-loot/assets/loot_item_icons/currency_champion.png"
+        });
+        let view = build_item_view(&raw).unwrap();
+        assert_eq!(view.name, "蓝色精萃");
+        // Verified game-data icon comes first, the 404 /fe path stays as a
+        // later fallback only.
+        assert_eq!(
+            view.icon_paths.first().map(String::as_str),
+            Some("/lol-game-data/assets/ASSETS/Loot/currency_champion.png")
+        );
+        assert!(view
+            .icon_paths
+            .iter()
+            .all(|path| normalize_loot_asset_path(path).is_some()));
+
+        raw["lootId"] = json!("MATERIAL_key");
+        raw["lootName"] = json!("MATERIAL_key");
+        raw["type"] = json!("MATERIAL");
+        raw["tilePath"] = json!("/fe/lol-loot/assets/loot_item_icons/material_key.png");
+        let key = build_item_view(&raw).unwrap();
+        assert_eq!(key.name, "海克斯科技钥匙");
+        assert_eq!(
+            key.icon_paths.first().map(String::as_str),
+            Some("/lol-game-data/assets/ASSETS/Loot/hextechkey_490x490reward.png")
+        );
+
+        raw["lootId"] = json!("CHEST_champion_mastery");
+        raw["lootName"] = json!("CHEST_champion_mastery");
+        raw["type"] = json!("CHEST");
+        raw["tilePath"] = json!("/fe/lol-loot/assets/loot_item_icons/chest_champion_mastery.png");
+        let chest = build_item_view(&raw).unwrap();
+        assert_eq!(chest.name, "英雄成就宝箱");
+        assert_eq!(
+            chest.icon_paths.first().map(String::as_str),
+            Some("/lol-game-data/assets/ASSETS/Loot/chest_generic.png")
+        );
+        assert!(chest.disenchant_reasons[0].contains("宝箱"));
+        assert!(!chest.disenchant_reasons[0].contains("CHEST"));
+    }
+
+    #[test]
     fn unidentified_shapes_are_rejected() {
         let map = fixture_map();
         let raw = map.get("CHEST_sample").unwrap();
@@ -2070,7 +2732,10 @@ mod tests {
                 .unwrap()
                 .clone(),
         );
-        assert_eq!(views[0].supported_kind, "read_only");
+        // The sanitized chest fixture is a two-slot OPEN recipe (chest + key),
+        // which is not the single-slot open profile: classify as open but
+        // unsupported with the slot-count reason.
+        assert_eq!(views[0].supported_kind, "open");
         assert!(!views[0].supported);
         let mut unknown = views[0].clone();
         unknown.recipe_type = "MADE_UP".into();
@@ -2378,14 +3043,18 @@ mod tests {
     #[test]
     fn read_only_recipe_family_reason_points_to_the_client() {
         let map = fixture_map();
-        let chest = build_item_view(map.get("CHEST_sample").unwrap()).unwrap();
-        assert!(!chest.disenchant_eligible);
-        let raw_recipes = fixture_recipes()["chest_sample"]
-            .as_array()
-            .unwrap()
-            .clone();
+        let shard = build_item_view(map.get("CHAMPION_RENTAL_90001").unwrap()).unwrap();
+        let raw_recipes = json!([{
+            "recipeName": "CHAMPION_REDEEM",
+            "type": "REDEEM",
+            "slots": [],
+            "outputs": []
+        }]);
         let mut recipe_map = std::collections::HashMap::new();
-        recipe_map.insert("CHEST_sample".to_string(), raw_recipes);
+        recipe_map.insert(
+            "CHAMPION_RENTAL_90001".to_string(),
+            raw_recipes.as_array().unwrap().clone(),
+        );
         let context = PlanContext {
             map,
             recipes: recipe_map,
@@ -2397,7 +3066,7 @@ mod tests {
         let plan = plan_batch(
             &context,
             BatchKind::Disenchant,
-            &[LootCraftSpec::new("CHEST_sample", 1)],
+            &[LootCraftSpec::new("CHAMPION_RENTAL_90001", 1)],
         );
         assert!(!plan.can_execute);
         let rejected = plan.rejected.first().expect("rejected item");
@@ -2407,6 +3076,237 @@ mod tests {
             "{}",
             rejected.reason
         );
+        let views = build_recipe_views(&shard, raw_recipes.as_array().unwrap());
+        assert_eq!(views[0].supported_kind, "read_only");
+        assert!(!views[0].supported);
+    }
+
+    #[test]
+    fn upgrade_repeat_is_capped_to_one_but_disenchant_repeat_is_not() {
+        let map = fixture_map();
+        let recipes = fixture_recipes();
+        let mut recipe_map = std::collections::HashMap::new();
+        recipe_map.insert(
+            "CHAMPION_RENTAL_90001".to_string(),
+            recipes["champion_rental_90001"].as_array().unwrap().clone(),
+        );
+        let context = PlanContext {
+            map,
+            recipes: recipe_map,
+            phase_allowed: true,
+            phase_reason: None,
+            enabled: true,
+            quarantined: Default::default(),
+        };
+        let upgrade = plan_batch(
+            &context,
+            BatchKind::Upgrade,
+            &[LootCraftSpec::new("CHAMPION_RENTAL_90001", 2)],
+        );
+        assert!(!upgrade.can_execute);
+        assert!(upgrade
+            .rejected
+            .iter()
+            .any(|item| item.code == LOOT_INVALID_ITEM && item.reason.contains("1 个碎片")));
+        let disenchant = plan_batch(
+            &context,
+            BatchKind::Disenchant,
+            &[LootCraftSpec::new("CHAMPION_RENTAL_90001", 2)],
+        );
+        assert!(!disenchant.can_execute);
+        // Two copies requested while the fixture holds one: insufficient, not
+        // the repeat cap.
+        assert!(disenchant
+            .rejected
+            .iter()
+            .any(|item| item.code == LOOT_INSUFFICIENT));
+    }
+
+    #[test]
+    fn open_profile_accepts_single_slot_chest_and_rejects_multi_slot() {
+        let mut map = fixture_map();
+        let mut chest = map.get("CHEST_sample").unwrap().clone();
+        chest["lootId"] = json!("CHEST_live_1");
+        chest["lootName"] = json!("CHEST_live_1");
+        map.insert("CHEST_live_1".to_string(), chest);
+        let item = build_item_view(map.get("CHEST_live_1").unwrap()).unwrap();
+        let single = json!([{
+            "recipeName": "CHEST_live_1_OPEN",
+            "type": "OPEN",
+            "singleOpen": false,
+            "slots": [{"slotNumber": 0, "lootIds": ["CHEST_live_1"], "quantity": 1, "tags": ""}],
+            "outputs": []
+        }]);
+        let (ok, why) = validate_open_recipe(&item, &single[0], "CHEST_live_1");
+        assert!(ok, "{why:?}");
+        let views = build_recipe_views(&item, single.as_array().unwrap());
+        assert_eq!(views[0].supported_kind, "open");
+        assert!(views[0].supported);
+
+        // The two-slot chest+key fixture stays unsupported.
+        let chest_fixture = build_item_view(map.get("CHEST_sample").unwrap()).unwrap();
+        let multi = &fixture_recipes()["chest_sample"][0];
+        let (ok, why) = validate_open_recipe(&chest_fixture, multi, "CHEST_sample");
+        assert!(!ok);
+        assert!(why.iter().any(|reason| reason.contains("槽位数")));
+
+        // A non-chest item is never open-eligible.
+        let shard = build_item_view(map.get("CHAMPION_RENTAL_90001").unwrap()).unwrap();
+        let (ok, _) = validate_open_recipe(&shard, &single[0], "CHAMPION_RENTAL_90001");
+        assert!(!ok);
+
+        let mut recipe_map = std::collections::HashMap::new();
+        recipe_map.insert(
+            "CHEST_live_1".to_string(),
+            single.as_array().unwrap().clone(),
+        );
+        let context = PlanContext {
+            map,
+            recipes: recipe_map,
+            phase_allowed: true,
+            phase_reason: None,
+            enabled: true,
+            quarantined: Default::default(),
+        };
+        let plan = plan_batch(
+            &context,
+            BatchKind::Open,
+            &[LootCraftSpec::new("CHEST_live_1", 1)],
+        );
+        assert!(plan.can_execute, "{:?}", plan.rejected);
+        assert_eq!(plan.items[0].recipe_name, "CHEST_live_1_OPEN");
+        assert_eq!(plan.items[0].craft_body, vec!["CHEST_live_1".to_string()]);
+    }
+
+    #[test]
+    fn reroll_profile_groups_three_shards_and_rejects_partial_groups() {
+        let map = fixture_map();
+        let recipes = fixture_recipes();
+        let mut recipe_map = std::collections::HashMap::new();
+        for id in [
+            "CHAMPION_RENTAL_90001",
+            "CHAMPION_RENTAL_90002",
+            "CHAMPION_SKIN_RENTAL_90003",
+        ] {
+            let key = if id == "CHAMPION_SKIN_RENTAL_90003" {
+                "skin_rental_90003"
+            } else {
+                "champion_rental_90001"
+            };
+            let mut list = recipes[key].as_array().unwrap().clone();
+            if id == "CHAMPION_RENTAL_90002" {
+                // Make the second shard a valid reroll candidate for the same
+                // champion recipe.
+                list[0]["slots"][0]["lootIds"] = json!(["CHAMPION_RENTAL_90002"]);
+                list[0]["slots"][1]["lootIds"] = json!(["CHAMPION_RENTAL_90002"]);
+                list[0]["slots"][2]["lootIds"] = json!(["CHAMPION_RENTAL_90002"]);
+                list[1]["slots"][0]["lootIds"] = json!(["CHAMPION_RENTAL_90002"]);
+                list[1]["outputs"][0]["quantity"] = json!(630);
+                list[2]["slots"][0]["lootIds"] = json!(["CHAMPION_RENTAL_90002"]);
+            }
+            recipe_map.insert(id.to_string(), list);
+        }
+        let context = PlanContext {
+            map,
+            recipes: recipe_map.clone(),
+            phase_allowed: true,
+            phase_reason: None,
+            enabled: true,
+            quarantined: Default::default(),
+        };
+        // Partial group rejected.
+        let partial = plan_batch(
+            &context,
+            BatchKind::Reroll,
+            &[
+                LootCraftSpec::new("CHAMPION_RENTAL_90001", 1),
+                LootCraftSpec::new("CHAMPION_RENTAL_90002", 1),
+            ],
+        );
+        assert!(!partial.can_execute);
+        assert!(partial.reason.contains("3"));
+
+        let plan = plan_batch(
+            &context,
+            BatchKind::Reroll,
+            &[
+                LootCraftSpec::new("CHAMPION_RENTAL_90001", 1),
+                LootCraftSpec::new("CHAMPION_RENTAL_90002", 1),
+                LootCraftSpec::new("CHAMPION_RENTAL_90001", 1),
+            ],
+        );
+        assert!(!plan.can_execute, "duplicate within group must fail");
+
+        // Three copies of the same shard with count 1 are rejected, so build a
+        // three-shard map.
+        let mut map2 = fixture_map();
+        for (index, id) in ["CHAMPION_RENTAL_91001", "CHAMPION_RENTAL_91002"]
+            .iter()
+            .enumerate()
+        {
+            let mut item = map2.get("CHAMPION_RENTAL_90001").unwrap().clone();
+            item["lootId"] = json!(id);
+            item["lootName"] = json!(id);
+            map2.insert(id.to_string(), item);
+            let mut list = recipes["champion_rental_90001"].as_array().unwrap().clone();
+            for slot in 0..3 {
+                list[0]["slots"][slot]["lootIds"] = json!([id]);
+            }
+            for slot in 0..1 {
+                list[2]["slots"][slot]["lootIds"] = json!([id]);
+            }
+            recipe_map.insert(id.to_string(), list);
+            let _ = index;
+        }
+        let context2 = PlanContext {
+            map: map2,
+            recipes: recipe_map,
+            phase_allowed: true,
+            phase_reason: None,
+            enabled: true,
+            quarantined: Default::default(),
+        };
+        let plan = plan_batch(
+            &context2,
+            BatchKind::Reroll,
+            &[
+                LootCraftSpec::new("CHAMPION_RENTAL_90001", 1),
+                LootCraftSpec::new("CHAMPION_RENTAL_91001", 1),
+                LootCraftSpec::new("CHAMPION_RENTAL_91002", 1),
+            ],
+        );
+        assert!(plan.can_execute, "{:?}", plan.rejected);
+        assert_eq!(plan.items.len(), 1);
+        assert_eq!(
+            plan.items[0].craft_body,
+            vec![
+                "CHAMPION_RENTAL_90001".to_string(),
+                "CHAMPION_RENTAL_91001".to_string(),
+                "CHAMPION_RENTAL_91002".to_string()
+            ]
+        );
+        assert_eq!(plan.total_consume.len(), 3);
+    }
+
+    #[test]
+    fn reroll_recipe_requires_whitelist_and_three_slots() {
+        let map = fixture_map();
+        let shard = build_item_view(map.get("CHAMPION_RENTAL_90001").unwrap()).unwrap();
+        let recipe = &fixture_recipes()["champion_rental_90001"][0];
+        let (ok, why) = validate_reroll_recipe(&shard, recipe, "CHAMPION_RENTAL_90001");
+        assert!(ok, "{why:?}");
+        let mut evil = recipe.clone();
+        evil["recipeName"] = json!("EVIL_reroll");
+        let (ok, _) = validate_reroll_recipe(&shard, &evil, "CHAMPION_RENTAL_90001");
+        assert!(!ok);
+        let mut two_slots = recipe.clone();
+        two_slots["slots"].as_array_mut().unwrap().pop();
+        let (ok, why) = validate_reroll_recipe(&shard, &two_slots, "CHAMPION_RENTAL_90001");
+        assert!(!ok);
+        assert!(why.iter().any(|reason| reason.contains("3")));
+        let tagged = build_item_view(map.get("CHAMPION_RENTAL_90002").unwrap()).unwrap();
+        let (ok, _) = validate_reroll_recipe(&tagged, recipe, "CHAMPION_RENTAL_90002");
+        assert!(!ok, "prestige/noreroll tags block reroll");
     }
 
     #[test]

@@ -82,7 +82,7 @@ export interface ThemeConfig {
   fontFamilies: string[];
   themeColor: string;
   themeMode: string;
-  /** Active character theme skin; absent in old configs (falls back to miku). */
+  /** Active character theme skin; absent in old configs (falls back to bat). */
   skin?: string;
   /** Whether themed artwork is shown; absent in old configs (defaults to true). */
   showArt?: boolean;

@@ -299,8 +299,8 @@ pub struct ThemeConfig {
     pub theme_color: String,
     #[serde(default = "default_theme_mode")]
     pub theme_mode: String,
-    /// Active character theme skin (`miku` / `gwen` / `star`). Old configs fall
-    /// back to the default skin, so the field stays backward compatible.
+    /// Active character theme skin (`bat` / `grok`). Old configs fall back to
+    /// the default skin (`bat`), so the field stays backward compatible.
     #[serde(default = "default_theme_skin")]
     pub skin: String,
     /// Whether themed artwork (hero illustration / rank emblem art) is shown.
@@ -400,7 +400,7 @@ fn default_theme_mode() -> String {
     "Light".into()
 }
 fn default_theme_skin() -> String {
-    "miku".into()
+    "bat".into()
 }
 fn empty_queue_filter() -> Map<String, Value> {
     let mut map = Map::new();
@@ -1157,7 +1157,7 @@ mod tests {
             store.replace(custom).await.expect("replace");
             let reset = store.reset_defaults().await.expect("reset");
             assert!(!reset.general.enable_silent);
-            assert_eq!(reset.theme.skin, "miku");
+            assert_eq!(reset.theme.skin, "bat");
             assert_eq!(reset.personalization.animation_mode, "system");
         });
         let _ = std::fs::remove_dir_all(&root);
