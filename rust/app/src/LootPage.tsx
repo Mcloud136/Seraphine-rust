@@ -212,7 +212,7 @@ export default function LootPage({
   const [recipes, setRecipes] = useState<Record<string, LootRecipes | null>>({});
   const [iconIndex, setIconIndex] = useState<Record<string, number>>({});
   const [recipesOpen, setRecipesOpen] = useState<Record<string, boolean>>({});
-  const [valueThreshold, setValueThreshold] = useState<number>(1500);
+  const [valueThreshold, setValueThreshold] = useState<number>(600);
   const [valueDirection, setValueDirection] = useState<ValueDirection>("ge");
   const [filterHero, setFilterHero] = useState(false);
   const [filterSkin, setFilterSkin] = useState(false);
@@ -410,7 +410,9 @@ export default function LootPage({
       }
       for (const list of families.values()) {
         const sorted = list.sort(
-          (a, b) => a.value - b.value || a.lootId.localeCompare(b.lootId),
+          (a, b) =>
+            a.disenchantValue - b.disenchantValue ||
+            a.lootId.localeCompare(b.lootId),
         );
         const usable = sorted.slice(0, sorted.length - (sorted.length % 3));
         for (const item of usable) {
@@ -459,7 +461,7 @@ export default function LootPage({
     const op = direction === "ge" ? "≥" : "≤";
     const scope = !hero && !skin ? "英雄与皮肤碎片" : [hero ? "英雄碎片" : "", skin ? "皮肤碎片" : ""].filter(Boolean).join("、");
     setFilterHint(
-      `已勾选价值 ${op} ${threshold} 的${scope}（${ids.length} 项），可自行增减后预览确认。`,
+      `已勾选分解价值 ${op} ${threshold} 的${scope}（${ids.length} 项），可自行增减后预览确认。`,
     );
   };
 
@@ -667,7 +669,7 @@ export default function LootPage({
       </div>
 
       <div className={styles.toolbar}>
-        <Caption1 className={styles.meta}>按价值筛选：</Caption1>
+        <Caption1 className={styles.meta}>按分解价值筛选：</Caption1>
         <Button
           size="small"
           appearance={valueDirection === "ge" ? "primary" : "secondary"}
@@ -805,7 +807,9 @@ export default function LootPage({
                 </div>
                 <Caption1 className={styles.meta}>
                   {lootTypeLabel(item.type)}
-                  {item.value > 0 ? ` · 价值 ${item.value}` : ""}
+                  {item.disenchantEligible && item.disenchantValue > 0
+                    ? ` · 分解价值 ${item.disenchantValue}`
+                    : ""}
                   {item.redeemableStatus === "ALREADY_OWNED" ? " · 已拥有" : ""}
                 </Caption1>
                 {checked && item.disenchantEligible && (

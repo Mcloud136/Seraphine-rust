@@ -60,15 +60,16 @@ export function compareValue(
 }
 
 /**
- * Selects shard ids matching the value condition and the hero/skin type
- * checkboxes. Hero and skin shards are the only filterable types (permanent
- * items are excluded and checked manually). With neither type checked, both
- * shard families are included.
+ * Selects shard ids matching the disenchant-value condition and the hero/skin
+ * type checkboxes. The official `value` field is ignored: the only meaningful
+ * number for disenchanting is the essence returned (`disenchantValue`). Hero
+ * and skin shards are the only filterable types (permanent items are excluded
+ * and checked manually). With neither type checked, both families are included.
  */
 export function filterShardIds(
   items: Pick<
     LootItemView,
-    "lootId" | "type" | "value" | "count" | "disenchantEligible"
+    "lootId" | "type" | "disenchantValue" | "count" | "disenchantEligible"
   >[],
   threshold: number,
   direction: ValueDirection,
@@ -92,9 +93,11 @@ export function filterShardIds(
         (wantHero && item.type === "CHAMPION_RENTAL") ||
         (wantSkin && item.type === "SKIN_RENTAL"),
     )
-    .filter((item) => compareValue(item.value, threshold, direction))
+    .filter((item) => compareValue(item.disenchantValue, threshold, direction))
     .sort(
-      (a, b) => a.value - b.value || a.lootId.localeCompare(b.lootId),
+      (a, b) =>
+        a.disenchantValue - b.disenchantValue ||
+        a.lootId.localeCompare(b.lootId),
     )
     .slice(0, limit)
     .map((item) => item.lootId);

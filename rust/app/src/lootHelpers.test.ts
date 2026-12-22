@@ -60,14 +60,14 @@ describe("loot localization", () => {
 
 describe("loot value and type filter", () => {
   const items = [
-    { lootId: "H_LOW", type: "CHAMPION_RENTAL", value: 450, count: 1, disenchantEligible: true },
-    { lootId: "H_MID", type: "CHAMPION_RENTAL", value: 1500, count: 2, disenchantEligible: true },
-    { lootId: "H_HIGH", type: "CHAMPION_RENTAL", value: 3150, count: 1, disenchantEligible: true },
-    { lootId: "S_LOW", type: "SKIN_RENTAL", value: 900, count: 1, disenchantEligible: true },
-    { lootId: "S_MID", type: "SKIN_RENTAL", value: 1500, count: 1, disenchantEligible: true },
-    { lootId: "S_HIGH", type: "SKIN_RENTAL", value: 6900, count: 1, disenchantEligible: true },
-    { lootId: "PERM", type: "CHAMPION", value: 3150, count: 1, disenchantEligible: false },
-    { lootId: "LOCKED", type: "CHAMPION_RENTAL", value: 2400, count: 1, disenchantEligible: true },
+    { lootId: "H_LOW", type: "CHAMPION_RENTAL", disenchantValue: 450, count: 1, disenchantEligible: true },
+    { lootId: "H_MID", type: "CHAMPION_RENTAL", disenchantValue: 1500, count: 2, disenchantEligible: true },
+    { lootId: "H_HIGH", type: "CHAMPION_RENTAL", disenchantValue: 3150, count: 1, disenchantEligible: true },
+    { lootId: "S_LOW", type: "SKIN_RENTAL", disenchantValue: 900, count: 1, disenchantEligible: true },
+    { lootId: "S_MID", type: "SKIN_RENTAL", disenchantValue: 1500, count: 1, disenchantEligible: true },
+    { lootId: "S_HIGH", type: "SKIN_RENTAL", disenchantValue: 6900, count: 1, disenchantEligible: true },
+    { lootId: "PERM", type: "CHAMPION", disenchantValue: 3150, count: 1, disenchantEligible: false },
+    { lootId: "LOCKED", type: "CHAMPION_RENTAL", disenchantValue: 2400, count: 1, disenchantEligible: true },
   ];
 
   it("uses inclusive value comparisons", () => {
@@ -105,6 +105,16 @@ describe("loot value and type filter", () => {
       "S_LOW",
       "S_MID",
     ]);
+  });
+
+  it("ignores the official value and filters by disenchant value only", () => {
+    const items = [
+      { lootId: "A", type: "CHAMPION_RENTAL", value: 3150, disenchantValue: 630, count: 1, disenchantEligible: true },
+      { lootId: "B", type: "CHAMPION_RENTAL", value: 1575, disenchantValue: 1260, count: 1, disenchantEligible: true },
+    ] as const;
+    expect(filterShardIds([...items], 1000, "ge", true, false, new Set())).toEqual(["B"]);
+    expect(filterShardIds([...items], 1000, "le", true, false, new Set())).toEqual(["A"]);
+    expect(filterShardIds([...items], 630, "ge", false, false, new Set())).toEqual(["A", "B"]);
   });
 
   it("excludes quarantined items and respects the limit", () => {
