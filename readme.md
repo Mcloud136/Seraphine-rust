@@ -1,6 +1,6 @@
 # Seraphine Rust
 
-简体中文 · Windows 10/11 x64 · **v2.2.3**
+简体中文 · Windows 10/11 x64 · **v2.2.4**
 
 > 英雄联盟战绩查询与辅助工具：Rust / Tauri 2 重写，支持国服 HN1、OP.GG、云顶之弈（TFT）、极地大乱斗（ARAM）、实时对局信息与自动化。启动更快、内存更低，写操作带允许清单、阶段校验与读回确认。
 
@@ -20,6 +20,12 @@
 - **双源分发**：GitHub 负责构建与签名，Gitee 提供国内下载与更新；更新检查 Gitee 优先、GitHub 回退。
 - **安装包**：NSIS 自动更新包（约 **5.15 MiB**）与全中文 Inno Setup 安装包（约 **6.78 MiB**），两者都自带主题素材。
 - **许可**：MIT；安装包内含中文用户协议。
+
+## 2.2.4 更新
+
+- **三合一修复**：多组三合一此前只发送了每组首个碎片，导致后端在发出任何请求前报「物品或配方数据无效」；现在按每组 3 个碎片完整发送，并修正组间配方变化导致后续组被判为「预览已过期」的问题。
+- **三合一预览**：按英雄/皮肤碎片汇总显示「消耗碎片 ×数量 → 随机永久英雄/皮肤 ×数量」，下方为可滚动的消耗碎片清单，不再逐组编号；英雄与皮肤混选时分为两个清单。
+- **执行结果**：三合一与开启宝箱完成后展示本次获得的物品（图标与中文名）；执行后刷新列表时预览清单不再丢失已消耗碎片名称。
 
 ## 2.2.3 更新
 
@@ -129,10 +135,10 @@
 
 | 渠道 | 安装包 | 说明 |
 | --- | --- | --- |
-| Gitee（推荐国内） | [SeraphineRust-2.2.3-setup-zh.exe](https://gitee.com/wxbns/seraphine-rust/releases/download/v2.2.3/SeraphineRust-2.2.3-setup-zh.exe) | 全中文 Inno Setup 向导，适合首次安装 |
-| Gitee | [v2.2.3 Release](https://gitee.com/wxbns/seraphine-rust/releases/tag/v2.2.3) | 中文包、NSIS、签名与 ARAM 数据 |
-| GitHub | [Seraphine.Rust_2.2.3_x64-setup.exe](https://github.com/Mcloud136/Seraphine-rust/releases/download/v2.2.3/Seraphine.Rust_2.2.3_x64-setup.exe) | NSIS 自动更新包，与更新器下载的是同一个 |
-| GitHub | [v2.2.3 Release](https://github.com/Mcloud136/Seraphine-rust/releases/tag/v2.2.3) | 全部构建产物与源码 |
+| Gitee（推荐国内） | [SeraphineRust-2.2.4-setup-zh.exe](https://gitee.com/wxbns/seraphine-rust/releases/download/v2.2.4/SeraphineRust-2.2.4-setup-zh.exe) | 全中文 Inno Setup 向导，适合首次安装 |
+| Gitee | [v2.2.4 Release](https://gitee.com/wxbns/seraphine-rust/releases/tag/v2.2.4) | 中文包、NSIS、签名与 ARAM 数据 |
+| GitHub | [Seraphine.Rust_2.2.4_x64-setup.exe](https://github.com/Mcloud136/Seraphine-rust/releases/download/v2.2.4/Seraphine.Rust_2.2.4_x64-setup.exe) | NSIS 自动更新包，与更新器下载的是同一个 |
+| GitHub | [v2.2.4 Release](https://github.com/Mcloud136/Seraphine-rust/releases/tag/v2.2.4) | 全部构建产物与源码 |
 | 最新版 | [Releases / latest](https://github.com/Mcloud136/Seraphine-rust/releases/latest) | 始终指向当前最新版本 |
 
 安装前请确认已安装 **Microsoft Edge WebView2 Runtime**（Windows 10/11 通常已自带；缺失时安装程序会提示）。两种安装包统一安装到：
@@ -200,7 +206,7 @@ cargo test --release --workspace
 
 ```text
 cd ..
-set SERAPHINE_INSTALLER_VERSION=2.2.3
+set SERAPHINE_INSTALLER_VERSION=2.2.4
 "C:\Program Files\Inno Setup 7\ISCC.exe" installer\seraphine-rust.iss
 ```
 
