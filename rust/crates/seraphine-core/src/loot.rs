@@ -825,20 +825,35 @@ fn recipe_outputs(recipe: &Value) -> Vec<RecipeOutputView> {
 /// Canonical JSON for the plan hash: slots and outputs are sorted so the hash
 /// does not depend on the client's array order, and the recipe's volatile
 /// presentation fields are excluded.
+///
+/// Reroll recipes carry the live candidate pool in `slots[].lootIds` and
+/// `tags`; every craft changes that pool (the consumed shard and the new
+/// permanent champion are added/removed), so those fields are excluded for
+/// REROLL recipes and only the slot count and quantities take part in the
+/// signature.
 pub fn canonical_recipe_signature(recipe: &Value) -> String {
+    let recipe_type = read_string(recipe, "type");
+    let include_candidates = recipe_type != "REROLL";
     let mut slots = recipe_slots(recipe);
     slots.sort_by_key(|slot| slot.slot_number);
     let mut normalized_slots: Vec<Value> = slots
         .iter()
         .map(|slot| {
-            let mut loot_ids = slot.loot_ids.clone();
-            loot_ids.sort();
-            json!({
-                "slotNumber": slot.slot_number,
-                "lootIds": loot_ids,
-                "quantity": slot.quantity,
-                "tags": slot.tags,
-            })
+            if include_candidates {
+                let mut loot_ids = slot.loot_ids.clone();
+                loot_ids.sort();
+                json!({
+                    "slotNumber": slot.slot_number,
+                    "lootIds": loot_ids,
+                    "quantity": slot.quantity,
+                    "tags": slot.tags,
+                })
+            } else {
+                json!({
+                    "slotNumber": slot.slot_number,
+                    "quantity": slot.quantity,
+                })
+            }
         })
         .collect();
     normalized_slots.sort_by_key(|slot| slot.to_string());
@@ -854,7 +869,7 @@ pub fn canonical_recipe_signature(recipe: &Value) -> String {
         .collect();
     let canonical = json!({
         "recipeName": read_string(recipe, "recipeName"),
-        "type": read_string(recipe, "type"),
+        "type": recipe_type,
         "singleOpen": read_bool(recipe, "singleOpen"),
         "slots": normalized_slots,
         "outputs": normalized_outputs,
@@ -1775,6 +1790,59 @@ pub fn plan_batch(context: &PlanContext, kind: BatchKind, specs: &[LootCraftSpec
     plan
 }
 
+/// Extracts the loot items reported as gained (`added` / `redeemed`) by a
+/// craft response. For reroll and chest opening this is the random permanent
+/// reward that was won; the list is merged by loot name in response order.
+pub fn response_rewards(response: &Value) -> Vec<ConsumeView> {
+    let mut rewards: Vec<ConsumeView> = Vec::new();
+    let Some(object) = response.as_object() else {
+        return rewards;
+    };
+    for section in ["added", "redeemed"] {
+        let Some(entries) = object.get(section).and_then(Value::as_array) else {
+            continue;
+        };
+        for entry in entries {
+            let Some(player_loot) = entry.get("playerLoot") else {
+                continue;
+            };
+            let loot_id = player_loot
+                .get("lootId")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let loot_name = player_loot
+                .get("lootName")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let name = if !loot_id.is_empty() {
+                loot_id
+            } else {
+                loot_name
+            };
+            if name.is_empty() {
+                continue;
+            }
+            let quantity = entry
+                .get("deltaCount")
+                .and_then(Value::as_i64)
+                .map(|delta| delta.unsigned_abs())
+                .unwrap_or(0);
+            if quantity == 0 {
+                continue;
+            }
+            if let Some(existing) = rewards.iter_mut().find(|item| item.loot_name == name) {
+                existing.quantity = existing.quantity.saturating_add(quantity);
+            } else {
+                rewards.push(ConsumeView {
+                    loot_name: name.to_string(),
+                    quantity,
+                });
+            }
+        }
+    }
+    rewards
+}
+
 /// Confirms the result of one craft from its HTTP response (primary evidence)
 /// by checking that every expected consume/produce delta appears with the
 /// right sign and magnitude. Returns `Some(true)` when the response confirms
@@ -1973,6 +2041,10 @@ pub struct LootItemResult {
     pub detail: String,
     pub count_before: u64,
     pub count_after: Option<u64>,
+    /// Loot gained as reported by the craft response (for reroll and chest
+    /// opening this is the random permanent reward that was won).
+    #[serde(default)]
+    pub rewards: Vec<ConsumeView>,
 }
 
 /// Result of a whole batch.
@@ -3243,6 +3315,62 @@ mod tests {
         assert_eq!(views[0].supported_kind, "read_only");
         assert!(!views[0].supported);
         assert!(views[0].reasons[0].contains("请在客户端操作"));
+    }
+
+    #[test]
+    fn reroll_signature_ignores_the_dynamic_candidate_pool() {
+        let recipe = &fixture_recipes()["champion_rental_90001"][0];
+        let before = canonical_recipe_signature(recipe);
+        let mut changed = recipe.clone();
+        // A craft changes the live candidate pool (consumed shard removed, new
+        // permanent champion added) and its tags.
+        changed["slots"][0]["lootIds"] = json!(["CHAMPION_RENTAL_90002", "CHAMPION_236"]);
+        changed["slots"][1]["tags"] = json!("Mage,Mid");
+        let after = canonical_recipe_signature(&changed);
+        assert_eq!(before, after);
+        // Slot count / quantity changes still change the signature.
+        let mut slots_changed = changed.clone();
+        slots_changed["slots"].as_array_mut().unwrap().pop();
+        assert_ne!(before, canonical_recipe_signature(&slots_changed));
+        // Disenchant signatures still cover lootIds and outputs.
+        let disenchant = &fixture_recipes()["champion_rental_90001"][1];
+        let mut disenchant_changed = disenchant.clone();
+        disenchant_changed["outputs"][0]["quantity"] = json!(630);
+        assert_ne!(
+            canonical_recipe_signature(disenchant),
+            canonical_recipe_signature(&disenchant_changed)
+        );
+    }
+
+    #[test]
+    fn response_rewards_lists_items_gained_by_the_craft() {
+        let response = json!({
+            "added": [
+                {"deltaCount": 1, "playerLoot": {"lootId": "CHAMPION_236", "lootName": "CHAMPION_236"}},
+                {"deltaCount": 1, "playerLoot": {"lootId": "CHAMPION_236", "lootName": "CHAMPION_236"}}
+            ],
+            "removed": [
+                {"deltaCount": 1, "playerLoot": {"lootId": "CHAMPION_RENTAL_90001"}}
+            ],
+            "redeemed": [
+                {"deltaCount": -1, "playerLoot": {"lootId": "CHAMPION_902"}}
+            ]
+        });
+        assert_eq!(
+            response_rewards(&response),
+            vec![
+                ConsumeView {
+                    loot_name: "CHAMPION_236".into(),
+                    quantity: 2
+                },
+                ConsumeView {
+                    loot_name: "CHAMPION_902".into(),
+                    quantity: 1
+                }
+            ]
+        );
+        assert!(response_rewards(&json!({"added": [], "removed": [], "redeemed": []})).is_empty());
+        assert!(response_rewards(&json!("not an object")).is_empty());
     }
 
     #[test]

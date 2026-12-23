@@ -135,6 +135,7 @@ export interface LootItemResult {
   detail: string;
   countBefore: number;
   countAfter: number | null;
+  rewards: ConsumeView[];
 }
 
 export interface LootBatchResult {

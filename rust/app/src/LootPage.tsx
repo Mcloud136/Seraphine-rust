@@ -25,12 +25,14 @@ import { AssetImage } from "./AssetImage";
 import {
   WALLET_META,
   currencyLabel,
+  executionSpecs,
   filterShardIds,
   firstIconPath,
   knownLootName,
   lootTypeLabel,
   progressStateLabel,
   recipeTypeLabel,
+  rerollFamilySummary,
   type ValueDirection,
 } from "./lootHelpers";
 import { friendlyError } from "./errors";
@@ -166,6 +168,69 @@ const useStyles = makeStyles({
     borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
     paddingBottom: "6px",
   },
+  rerollReward: {
+    display: "flex",
+    flexWrap: "wrap",
+    gap: "8px",
+    padding: "10px 12px",
+    borderRadius: "10px",
+    background: "var(--s-accent-soft)",
+    border: `1px solid ${tokens.colorNeutralStroke2}`,
+  },
+  rerollRewardItem: {
+    display: "flex",
+    alignItems: "center",
+    gap: "6px",
+    fontWeight: 600,
+  },
+  rerollFamily: {
+    display: "flex",
+    flexDirection: "column",
+    gap: "6px",
+  },
+  rewardList: {
+    display: "flex",
+    flexWrap: "wrap",
+    gap: "6px",
+  },
+  rewardChip: {
+    display: "flex",
+    alignItems: "center",
+    gap: "6px",
+    padding: "4px 8px 4px 4px",
+    borderRadius: "8px",
+    background: "var(--s-surface-glass)",
+    border: `1px solid ${tokens.colorNeutralStroke2}`,
+    fontWeight: 600,
+    fontSize: "12px",
+  },
+  rerollList: {
+    maxHeight: "240px",
+    overflowY: "auto",
+    display: "flex",
+    flexDirection: "column",
+    gap: "4px",
+    paddingRight: "4px",
+  },
+  rerollRow: {
+    display: "flex",
+    alignItems: "center",
+    gap: "8px",
+    padding: "4px 6px",
+    borderRadius: "8px",
+    background: "var(--s-surface-glass)",
+    border: `1px solid ${tokens.colorNeutralStroke2}`,
+    minWidth: 0,
+  },
+  rerollRowName: { flex: 1, minWidth: 0, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
+  rerollGroup: {
+    fontSize: "11px",
+    padding: "1px 6px",
+    borderRadius: "999px",
+    background: "var(--s-accent-soft)",
+    color: tokens.colorNeutralForeground1,
+    whiteSpace: "nowrap",
+  },
   stack: { display: "flex", flexDirection: "column", gap: "10px" },
   dialogSurface: { maxWidth: "640px", width: "92vw" },
 });
@@ -231,6 +296,10 @@ export default function LootPage({
     result: LootBatchResult | null;
     progress: LootProgressEvent | null;
     stopping: boolean;
+    /** Item metadata captured when the dialog opens, so names/icons stay
+     * visible after a refresh removes the consumed shards from the live
+     * overview. */
+    snapshot: Record<string, LootItemView>;
   } | null>(null);
   const previewSeq = useRef(0);
 
@@ -280,6 +349,11 @@ export default function LootPage({
   const items = (overview?.items ?? []).filter(isListedItem);
   const selectedIds = Object.keys(selected);
   const itemById = (id: string) => items.find((entry) => entry.lootId === id);
+  // The dialog keeps its own view of the items captured when it opened, so a
+  // background refresh after execution (which removes the consumed shards)
+  // cannot blank out preview rows.
+  const dialogItemById = (id: string) =>
+    itemById(id) ?? dialog?.snapshot[id];
   const disenchantSelected = selectedIds.some((id) => itemById(id)?.disenchantEligible);
   const openSelected = selectedIds
     .map((id) => itemById(id))
@@ -353,6 +427,10 @@ export default function LootPage({
     }
     setExitBlocked("");
     setError("");
+    const snapshot: Record<string, LootItemView> = {};
+    for (const item of overview?.items ?? []) {
+      snapshot[item.lootId] = item;
+    }
     setDialog({
       kind,
       loading: true,
@@ -366,6 +444,7 @@ export default function LootPage({
       result: null,
       progress: null,
       stopping: false,
+      snapshot,
     });
     const seq = ++previewSeq.current;
     void invoke<CraftPlan>("loot_preview_craft", { kind, items: specs })
@@ -490,7 +569,7 @@ export default function LootPage({
     void invoke<LootBatchResult>("loot_craft_batch", {
       batchId,
       kind: lockedPlan.batchKind,
-      items: lockedPlan.items.map((item) => ({ lootId: item.lootId, repeat: item.repeat })),
+      items: executionSpecs(lockedPlan),
       planHash: lockedPlan.planHash,
     })
       .then((result) => {
@@ -523,10 +602,7 @@ export default function LootPage({
           return { ...current, busy: false, error: friendlyError(cause, "执行失败，请稍后重试。") };
         });
         if (stale) {
-          const specs: LootCraftSpec[] = lockedPlan.items.map((item) => ({
-            lootId: item.lootId,
-            repeat: item.repeat,
-          }));
+          const specs: LootCraftSpec[] = executionSpecs(lockedPlan);
           const seq = ++previewSeq.current;
           void invoke<CraftPlan>("loot_preview_craft", { kind: lockedPlan.batchKind, items: specs })
             .then((plan) => {
@@ -911,30 +987,68 @@ export default function LootPage({
                 )}
                 {!dialog.loading && dialog.plan && (
                   <div className={styles.stack}>
-                    {dialog.plan.items.map((item: PlanItem, index) => (
-                      <div key={`${item.lootId}-${index}`} className={styles.previewRow}>
-                        <strong>{itemById(item.lootId) ? itemShortName(itemById(item.lootId)!) : knownLootName(item.lootId) ?? "物品"}</strong>{" "}
-                        × {item.repeat}
-                        <Caption1 style={{ display: "block", color: tokens.colorNeutralForeground3 }}>
-                          消耗：
-                          {item.consume
-                            .map((entry) => `${displayName(entry.lootName, itemById)} ×${entry.quantity * item.repeat}`)
-                            .join("，")}
-                          {item.produce.length > 0
-                            ? `；产出：${item.produce
-                                .map(
-                                  (entry) =>
-                                    `${displayName(entry.lootName, itemById)} ×${entry.quantity * item.repeat}`,
-                                )
-                                .join("，")}`
-                            : dialog.kind === "open"
-                              ? "；产出：开启后随机获得"
-                              : dialog.kind === "reroll"
-                                ? "；产出：随机永久道具"
+                    {dialog.kind === "reroll" ? (
+                      <>
+                        {rerollFamilySummary(dialog.plan).map((family) => (
+                          <div key={family.kind} className={styles.rerollFamily}>
+                            <div className={styles.rerollReward}>
+                              <span className={styles.rerollRewardItem}>
+                                消耗 {family.shardLabel} ×{family.shardCount} →{" "}
+                                {family.rewardLabel} ×{family.rewardCount}
+                              </span>
+                            </div>
+                            <div className={styles.rerollList}>
+                              {family.lootIds.map((lootId, index) => {
+                                const item = dialogItemById(lootId);
+                                const name = item
+                                  ? itemShortName(item)
+                                  : knownLootName(lootId) ?? "碎片";
+                                return (
+                                  <div
+                                    key={`${lootId}-${index}`}
+                                    className={styles.rerollRow}
+                                  >
+                                    <AssetImage
+                                      path={item ? firstIconPath(item) : undefined}
+                                      size={28}
+                                      radius={5}
+                                      title={name}
+                                    />
+                                    <span className={styles.rerollRowName} title={name}>
+                                      {name}
+                                    </span>
+                                    <Caption1 className={styles.meta}>×1</Caption1>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        ))}
+                      </>
+                    ) : (
+                      dialog.plan.items.map((item: PlanItem, index) => (
+                        <div key={`${item.lootId}-${index}`} className={styles.previewRow}>
+                          <strong>{dialogItemById(item.lootId) ? itemShortName(dialogItemById(item.lootId)!) : knownLootName(item.lootId) ?? "物品"}</strong>{" "}
+                          × {item.repeat}
+                          <Caption1 style={{ display: "block", color: tokens.colorNeutralForeground3 }}>
+                            消耗：
+                            {item.consume
+                              .map((entry) => `${displayName(entry.lootName, dialogItemById)} ×${entry.quantity * item.repeat}`)
+                              .join("，")}
+                            {item.produce.length > 0
+                              ? `；产出：${item.produce
+                                  .map(
+                                    (entry) =>
+                                      `${displayName(entry.lootName, dialogItemById)} ×${entry.quantity * item.repeat}`,
+                                  )
+                                  .join("，")}`
+                              : dialog.kind === "open"
+                                ? "；产出：开启后随机获得"
                                 : ""}
-                        </Caption1>
-                      </div>
-                    ))}
+                          </Caption1>
+                        </div>
+                      ))
+                    )}
                     {dialog.plan.totalProduce.length > 0 && (
                       <div>
                         <strong>预计合计产出：</strong>
@@ -948,7 +1062,7 @@ export default function LootPage({
                         <MessageBarBody>
                           以下项目无法执行：
                           {dialog.plan.rejected
-                            .map((entry) => `${entry.lootId ? (itemById(entry.lootId) ? itemShortName(itemById(entry.lootId)!) : knownLootName(entry.lootId) ?? itemById(entry.lootId)?.name ?? "物品") : "批次"}（${entry.reason}）`)
+                            .map((entry) => `${entry.lootId ? (dialogItemById(entry.lootId) ? itemShortName(dialogItemById(entry.lootId)!) : knownLootName(entry.lootId) ?? dialogItemById(entry.lootId)?.name ?? "物品") : "批次"}（${entry.reason}）`)
                             .join("；")}
                         </MessageBarBody>
                       </MessageBar>
@@ -998,7 +1112,7 @@ export default function LootPage({
                           {dialog.progress.completed}/{dialog.progress.total} ·{" "}
                           {dialog.progress.currentLootId
                             ? (() => {
-                                const current = itemById(dialog.progress.currentLootId);
+                                const current = dialogItemById(dialog.progress.currentLootId);
                                 return current
                                   ? itemShortName(current)
                                   : knownLootName(dialog.progress.currentLootId) ?? "物品";
@@ -1023,12 +1137,53 @@ export default function LootPage({
                           {dialog.result.unknownLootIds.length > 0 &&
                             `；待核对物品：${dialog.result.unknownLootIds
                               .map((id) =>
-                                itemById(id) ? itemShortName(itemById(id)!) : knownLootName(id) ?? "未知物品",
+                                dialogItemById(id) ? itemShortName(dialogItemById(id)!) : knownLootName(id) ?? "未知物品",
                               )
                               .join("、")}`}
                         </MessageBarBody>
                       </MessageBar>
                     )}
+                    {(() => {
+                      const gained = new Map<string, number>();
+                      for (const item of dialog.result?.items ?? []) {
+                        for (const reward of item.rewards ?? []) {
+                          const current = gained.get(reward.lootName) ?? 0;
+                          gained.set(reward.lootName, current + reward.quantity);
+                        }
+                      }
+                      if (gained.size === 0) return null;
+                      return (
+                        <div className={styles.stack}>
+                          <strong>本次获得</strong>
+                          <div className={styles.rewardList}>
+                            {[...gained.entries()].map(([lootId, quantity]) => {
+                              const item = dialogItemById(lootId);
+                              const name = item
+                                ? itemShortName(item)
+                                : knownLootName(lootId) ??
+                                  (lootId.startsWith("CHAMPION_")
+                                    ? "永久英雄"
+                                    : lootId.startsWith("SKIN_")
+                                      ? "永久皮肤"
+                                      : lootId.startsWith("CURRENCY_")
+                                        ? currencyLabel(lootId)
+                                        : "物品");
+                              return (
+                                <span key={lootId} className={styles.rewardChip}>
+                                  <AssetImage
+                                    path={item ? firstIconPath(item) : undefined}
+                                    size={28}
+                                    radius={5}
+                                    title={name}
+                                  />
+                                  {name} ×{quantity}
+                                </span>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </div>
                 )}
               </DialogContent>

@@ -300,6 +300,7 @@ impl WriteService {
             if let Err(reason) = loot::transport_phase(transport).await {
                 results.push(LootItemResult {
                     loot_id: item.loot_id.clone(),
+                    rewards: Vec::new(),
                     recipe_name: item.recipe_name.clone(),
                     repeat: item.repeat,
                     state: "skipped".into(),
@@ -322,7 +323,8 @@ impl WriteService {
                 Ok(value) => value,
                 Err(reason) => {
                     results.push(LootItemResult {
-                        loot_id: item.loot_id.clone(),
+                    loot_id: item.loot_id.clone(),
+                    rewards: Vec::new(),
                         recipe_name: item.recipe_name.clone(),
                         repeat: item.repeat,
                         state: "skipped".into(),
@@ -345,6 +347,7 @@ impl WriteService {
             if !enabled_for_item {
                 results.push(LootItemResult {
                     loot_id: item.loot_id.clone(),
+                    rewards: Vec::new(),
                     recipe_name: item.recipe_name.clone(),
                     repeat: item.repeat,
                     state: "skipped".into(),
@@ -367,7 +370,8 @@ impl WriteService {
                 Ok(map) => map,
                 Err(error) => {
                     results.push(LootItemResult {
-                        loot_id: item.loot_id.clone(),
+                    loot_id: item.loot_id.clone(),
+                    rewards: Vec::new(),
                         recipe_name: item.recipe_name.clone(),
                         repeat: item.repeat,
                         state: "failed".into(),
@@ -391,7 +395,8 @@ impl WriteService {
                 Ok(list) => list,
                 Err(error) => {
                     results.push(LootItemResult {
-                        loot_id: item.loot_id.clone(),
+                    loot_id: item.loot_id.clone(),
+                    rewards: Vec::new(),
                         recipe_name: item.recipe_name.clone(),
                         repeat: item.repeat,
                         state: "failed".into(),
@@ -424,7 +429,8 @@ impl WriteService {
                         }
                         Err(error) => {
                             results.push(LootItemResult {
-                                loot_id: item.loot_id.clone(),
+                    loot_id: item.loot_id.clone(),
+                    rewards: Vec::new(),
                                 recipe_name: item.recipe_name.clone(),
                                 repeat: item.repeat,
                                 state: "failed".into(),
@@ -479,6 +485,7 @@ impl WriteService {
                     });
                 results.push(LootItemResult {
                     loot_id: item.loot_id.clone(),
+                    rewards: Vec::new(),
                     recipe_name: item.recipe_name.clone(),
                     repeat: item.repeat,
                     state: "skipped".into(),
@@ -526,6 +533,7 @@ impl WriteService {
             if let Some(reason) = shortage {
                 results.push(LootItemResult {
                     loot_id: item.loot_id.clone(),
+                    rewards: Vec::new(),
                     recipe_name: item.recipe_name.clone(),
                     repeat: item.repeat,
                     state: "skipped".into(),
@@ -589,7 +597,8 @@ impl WriteService {
                     match record.status(now_guard) {
                         GuardStatus::Completed => {
                             results.push(LootItemResult {
-                                loot_id: item.loot_id.clone(),
+                    loot_id: item.loot_id.clone(),
+                    rewards: Vec::new(),
                                 recipe_name: current_item.recipe_name.clone(),
                                 repeat: item.repeat,
                                 state: "completed".into(),
@@ -693,8 +702,10 @@ impl WriteService {
             let mut had_error = false;
             let mut explicit_4xx = false;
             let mut _transport_message = String::new();
+            let mut rewards: Vec<loot::ConsumeView> = Vec::new();
             match &response {
                 Ok(value) if kind == BatchKind::Reroll => {
+                    rewards = loot::response_rewards(value);
                     // Reroll consumes the three named shards; the random result
                     // is not predictable, so the response confirms when every
                     // consumed shard is reported as removed (or the added
@@ -719,23 +730,26 @@ impl WriteService {
                         }
                     }
                 }
-                Ok(value) => match loot::verify_craft_response(
-                    value,
-                    &current_item.consume,
-                    &current_item.produce,
-                    current_item.repeat,
-                ) {
-                    CraftEvidence::Confirmed => {
-                        confirmed = true;
-                        detail = "响应确认".to_string();
+                Ok(value) => {
+                    rewards = loot::response_rewards(value);
+                    match loot::verify_craft_response(
+                        value,
+                        &current_item.consume,
+                        &current_item.produce,
+                        current_item.repeat,
+                    ) {
+                        CraftEvidence::Confirmed => {
+                            confirmed = true;
+                            detail = "响应确认".to_string();
+                        }
+                        CraftEvidence::Contradicted(reason) => {
+                            detail = format!("响应与预期不符：{reason}");
+                        }
+                        CraftEvidence::Inconclusive(reason) => {
+                            detail = format!("响应无法判定：{reason}");
+                        }
                     }
-                    CraftEvidence::Contradicted(reason) => {
-                        detail = format!("响应与预期不符：{reason}");
-                    }
-                    CraftEvidence::Inconclusive(reason) => {
-                        detail = format!("响应无法判定：{reason}");
-                    }
-                },
+                }
                 Err(error) => {
                     had_error = true;
                     explicit_4xx = error.is_explicit_4xx();
@@ -817,6 +831,9 @@ impl WriteService {
                 );
                 results.push(LootItemResult {
                     loot_id: item.loot_id.clone(),
+                    // Report what the craft response says was gained: for
+                    // reroll / chest opening this is the random reward.
+                    rewards,
                     recipe_name: current_item.recipe_name.clone(),
                     repeat: item.repeat,
                     state: "completed".into(),
@@ -860,6 +877,7 @@ impl WriteService {
                 });
                 results.push(LootItemResult {
                     loot_id: item.loot_id.clone(),
+                    rewards: Vec::new(),
                     recipe_name: current_item.recipe_name.clone(),
                     repeat: item.repeat,
                     state: "unknown".into(),
@@ -886,6 +904,7 @@ impl WriteService {
                 self.clear_quarantine(&item.loot_id);
                 results.push(LootItemResult {
                     loot_id: item.loot_id.clone(),
+                    rewards: Vec::new(),
                     recipe_name: current_item.recipe_name.clone(),
                     repeat: item.repeat,
                     state: "failed".into(),
@@ -932,6 +951,7 @@ impl WriteService {
                 });
                 results.push(LootItemResult {
                     loot_id: item.loot_id.clone(),
+                    rewards: Vec::new(),
                     recipe_name: current_item.recipe_name.clone(),
                     repeat: item.repeat,
                     state: "unknown".into(),

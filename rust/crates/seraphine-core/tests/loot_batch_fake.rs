@@ -4,8 +4,8 @@
 use seraphine_core::error::CoreError;
 use seraphine_core::loot::{
     self, BatchKind, LootCraftSpec, LootProgress, LootTransport, LootTransportError,
-    LOOT_BATCH_TOO_LARGE, LOOT_BUSY, LOOT_DUPLICATE_ITEM, LOOT_MIXED_BATCH, LOOT_OUTCOME_UNKNOWN,
-    LOOT_STALE_PREVIEW,
+    LOOT_BATCH_TOO_LARGE, LOOT_BUSY, LOOT_DUPLICATE_ITEM, LOOT_INVALID_ITEM, LOOT_MIXED_BATCH,
+    LOOT_OUTCOME_UNKNOWN, LOOT_STALE_PREVIEW,
 };
 use seraphine_core::paths::AppPaths;
 use seraphine_core::writes::WriteService;
@@ -509,6 +509,175 @@ async fn stop_is_cooperative_between_items() {
     assert_eq!(result.state, "stopped");
     assert_eq!(result.items.len(), 1);
     assert_eq!(state.lock().unwrap().post_calls.len(), 1);
+    let _ = std::fs::remove_dir_all(&paths.local);
+}
+
+#[tokio::test]
+async fn reroll_batch_posts_one_craft_per_three_shards() {
+    let (writes, _session, paths) = service("reroll_batch");
+    let (transport, state) = FakeTransport::new();
+    {
+        let mut guard = state.lock().unwrap();
+        // Three champion shard ids + three skin shard ids in the map; each has
+        // a valid REROLL recipe for its family.
+        let base_champion = guard.map["CHAMPION_RENTAL_90001"].clone();
+        let base_recipe = guard.recipes["champion_rental_90001"].clone();
+        let base_skin = guard.map["CHAMPION_SKIN_RENTAL_90003"].clone();
+        let base_skin_recipe = guard.recipes["skin_rental_90003"].clone();
+        for id in [
+            "CHAMPION_RENTAL_90001",
+            "CHAMPION_RENTAL_90002",
+            "CHAMPION_RENTAL_90004",
+        ] {
+            let mut item = base_champion.clone();
+            item["lootId"] = json!(id);
+            item["lootName"] = json!(id);
+            item["count"] = json!(1);
+            guard.map[id] = item;
+            let mut recipes = base_recipe.clone();
+            for index in 0..3 {
+                recipes[0]["slots"][index]["lootIds"] = json!([id]);
+            }
+            recipes[1]["slots"][0]["lootIds"] = json!([id]);
+            recipes[2]["slots"][0]["lootIds"] = json!([id]);
+            guard.recipes[id] = recipes;
+        }
+        for id in [
+            "CHAMPION_SKIN_RENTAL_90003",
+            "CHAMPION_SKIN_RENTAL_90005",
+            "CHAMPION_SKIN_RENTAL_90006",
+        ] {
+            let mut item = base_skin.clone();
+            item["lootId"] = json!(id);
+            item["lootName"] = json!(id);
+            item["count"] = json!(1);
+            guard.map[id] = item;
+            let mut recipes = base_skin_recipe.clone();
+            for entry in recipes.as_array_mut().unwrap() {
+                if entry["type"] == "REROLL" {
+                    for index in 0..3 {
+                        entry["slots"][index]["lootIds"] = json!([id]);
+                    }
+                }
+                if entry["type"] == "DISENCHANT" {
+                    entry["slots"][0]["lootIds"] = json!([id]);
+                }
+                if entry["type"] == "UPGRADE" {
+                    entry["slots"][0]["lootIds"] = json!([id]);
+                }
+            }
+            guard.recipes[id] = recipes;
+        }
+        // Two reroll craft responses: each removes its three shards.
+        guard.posts.push_back(Ok(json!({
+            "added": [
+                {"deltaCount": 1, "playerLoot": {"lootId": "CHAMPION_236", "lootName": "CHAMPION_236"}}
+            ],
+            "removed": [
+                {"deltaCount": 1, "playerLoot": {"lootId": "CHAMPION_RENTAL_90001"}},
+                {"deltaCount": 1, "playerLoot": {"lootId": "CHAMPION_RENTAL_90002"}},
+                {"deltaCount": 1, "playerLoot": {"lootId": "CHAMPION_RENTAL_90004"}}
+            ],
+            "redeemed": []
+        })));
+        guard.posts.push_back(Ok(json!({
+            "added": [],
+            "removed": [
+                {"deltaCount": 1, "playerLoot": {"lootId": "CHAMPION_SKIN_RENTAL_90003"}},
+                {"deltaCount": 1, "playerLoot": {"lootId": "CHAMPION_SKIN_RENTAL_90005"}},
+                {"deltaCount": 1, "playerLoot": {"lootId": "CHAMPION_SKIN_RENTAL_90006"}}
+            ],
+            "redeemed": []
+        })));
+    }
+    let specs = [
+        disenchant_spec("CHAMPION_RENTAL_90001", 1),
+        disenchant_spec("CHAMPION_RENTAL_90002", 1),
+        disenchant_spec("CHAMPION_RENTAL_90004", 1),
+        disenchant_spec("CHAMPION_SKIN_RENTAL_90003", 1),
+        disenchant_spec("CHAMPION_SKIN_RENTAL_90005", 1),
+        disenchant_spec("CHAMPION_SKIN_RENTAL_90006", 1),
+    ];
+    let plan = loot::plan_from_transport(transport.as_ref(), BatchKind::Reroll, &specs, &[])
+        .await
+        .expect("reroll plan");
+    assert!(plan.can_execute, "{:?}", plan.rejected);
+    assert_eq!(plan.items.len(), 2);
+    let progress = |_event: LootProgress| {};
+    let result = writes
+        .craft_loot_batch_with(
+            transport.as_ref(),
+            "batch-reroll",
+            BatchKind::Reroll,
+            &specs,
+            Some(&plan.plan_hash),
+            &progress,
+        )
+        .await
+        .expect("reroll batch runs");
+    assert_eq!(result.state, "completed", "{result:?}");
+    assert_eq!(
+        result
+            .items
+            .iter()
+            .filter(|item| item.state == "completed")
+            .count(),
+        2
+    );
+    // The random permanent returned by the first craft is reported as a reward.
+    assert_eq!(result.items[0].rewards.len(), 1);
+    assert_eq!(result.items[0].rewards[0].loot_name, "CHAMPION_236");
+    assert_eq!(result.items[0].rewards[0].quantity, 1);
+    assert!(result.items[1].rewards.is_empty());
+    let state = state.lock().unwrap();
+    assert_eq!(state.post_calls.len(), 2);
+    assert_eq!(
+        state.post_calls[0],
+        (
+            "/lol-loot/v1/recipes/CHAMPION_reroll/craft?repeat=1".to_string(),
+            json!([
+                "CHAMPION_RENTAL_90001",
+                "CHAMPION_RENTAL_90002",
+                "CHAMPION_RENTAL_90004"
+            ])
+        )
+    );
+    assert_eq!(
+        state.post_calls[1].0,
+        "/lol-loot/v1/recipes/SKIN_reroll/craft?repeat=1"
+    );
+    // Every member's quarantine was cleared after confirmation.
+    let quarantine = std::fs::read_to_string(paths.state.join("loot-quarantine.json")).unwrap();
+    assert_eq!(quarantine.trim(), "{}");
+    let _ = std::fs::remove_dir_all(&paths.local);
+}
+
+#[tokio::test]
+async fn reroll_owner_only_specs_are_rejected_before_any_post() {
+    // Regression: sending only the group owners (one spec per craft instead of
+    // three shards) made the batch length not a multiple of three and the
+    // backend rejected it with LOOT_INVALID_ITEM before any POST.
+    let (writes, _session, paths) = service("reroll-owner-only");
+    let (transport, state) = FakeTransport::new();
+    let progress = |_event: LootProgress| {};
+    let rejected = writes
+        .craft_loot_batch_with(
+            transport.as_ref(),
+            "batch-owner-only",
+            BatchKind::Reroll,
+            &[
+                disenchant_spec("CHAMPION_RENTAL_90001", 1),
+                disenchant_spec("CHAMPION_RENTAL_90002", 1),
+            ],
+            None,
+            &progress,
+        )
+        .await;
+    match rejected {
+        Err(CoreError::Loot(code, _)) => assert_eq!(code, LOOT_INVALID_ITEM),
+        other => panic!("expected invalid-item rejection, got {other:?}"),
+    }
+    assert!(state.lock().unwrap().post_calls.is_empty());
     let _ = std::fs::remove_dir_all(&paths.local);
 }
 

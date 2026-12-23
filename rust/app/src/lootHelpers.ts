@@ -1,4 +1,4 @@
-import type { LootItemView } from "./lootTypes";
+import type { CraftPlan, LootCraftSpec, LootItemView } from "./lootTypes";
 
 export function firstIconPath(item: Pick<LootItemView, "iconPaths">): string | undefined {
   return item.iconPaths?.[0];
@@ -132,6 +132,135 @@ export function recipeTypeLabel(recipeType: string): string {
     default:
       return "其他配方";
   }
+}
+
+export type RerollRewardKind = "hero" | "skin" | "other";
+
+const REROLL_REWARD_LABELS: Record<string, { kind: RerollRewardKind; label: string }> = {
+  CHAMPION_reroll: { kind: "hero", label: "随机永久英雄" },
+  SKIN_reroll: { kind: "skin", label: "随机永久皮肤" },
+};
+
+/** Summarizes what a reroll plan yields: random champions / skins × count. */
+export function rerollRewardSummary(
+  plan: Pick<CraftPlan, "items">,
+): { kind: RerollRewardKind; label: string; count: number }[] {
+  const totals = new Map<RerollRewardKind, number>();
+  for (const item of plan.items) {
+    const mapped = REROLL_REWARD_LABELS[item.recipeName] ?? {
+      kind: "other" as const,
+      label: "随机永久道具",
+    };
+    totals.set(mapped.kind, (totals.get(mapped.kind) ?? 0) + 1);
+  }
+  const order: RerollRewardKind[] = ["hero", "skin", "other"];
+  return order
+    .filter((kind) => (totals.get(kind) ?? 0) > 0)
+    .map((kind) => ({
+      kind,
+      label:
+        kind === "hero"
+          ? "随机永久英雄"
+          : kind === "skin"
+            ? "随机永久皮肤"
+            : "随机永久道具",
+      count: totals.get(kind) ?? 0,
+    }));
+}
+
+export interface RerollConsumedRow {
+  lootId: string;
+  /** 0-based group index; each group is one craft of three shards. */
+  group: number;
+}
+
+/** Flat list of every shard a reroll plan consumes, in group order. */
+export function rerollConsumedRows(
+  plan: Pick<CraftPlan, "items">,
+): RerollConsumedRow[] {
+  return plan.items.flatMap((item, group) => {
+    const ids =
+      item.groupLootIds.length > 0
+        ? item.groupLootIds
+        : item.consume.map((entry) => entry.lootName);
+    return ids.map((lootId) => ({ lootId, group }));
+  });
+}
+
+/**
+ * Specs sent to `loot_craft_batch`. Reroll plans keep only the group owner in
+ * `lootId`, so every member of `groupLootIds` must be sent (three per craft);
+ * sending owners alone makes the batch not a multiple of three and the backend
+ * rejects it with LOOT_INVALID_ITEM before any request is made.
+ */
+export function executionSpecs(
+  plan: Pick<CraftPlan, "batchKind" | "items">,
+): LootCraftSpec[] {
+  if (plan.batchKind === "reroll") {
+    return rerollConsumedRows(plan).map((row) => ({
+      lootId: row.lootId,
+      repeat: 1,
+    }));
+  }
+  return plan.items.map((item) => ({
+    lootId: item.lootId,
+    repeat: item.repeat,
+  }));
+}
+
+export interface RerollFamilySummary {
+  kind: RerollRewardKind;
+  /** "英雄碎片" / "皮肤碎片" etc. */
+  shardLabel: string;
+  rewardLabel: string;
+  /** Number of shards consumed by this family. */
+  shardCount: number;
+  /** Number of random permanent rewards produced. */
+  rewardCount: number;
+  lootIds: string[];
+}
+
+const REROLL_SHARD_LABELS: Record<RerollRewardKind, string> = {
+  hero: "英雄碎片",
+  skin: "皮肤碎片",
+  other: "碎片",
+};
+
+/**
+ * Groups a reroll plan by shard family (hero / skin). One family → one line
+ * (total shards in, number of random rewards out); mixed families → one block
+ * per family.
+ */
+export function rerollFamilySummary(
+  plan: Pick<CraftPlan, "items">,
+): RerollFamilySummary[] {
+  const map = new Map<RerollRewardKind, RerollFamilySummary>();
+  for (const item of plan.items) {
+    const mapped = REROLL_REWARD_LABELS[item.recipeName] ?? {
+      kind: "other" as const,
+      label: "随机永久道具",
+    };
+    const entry = map.get(mapped.kind) ?? {
+      kind: mapped.kind,
+      shardLabel: REROLL_SHARD_LABELS[mapped.kind],
+      rewardLabel: mapped.label,
+      shardCount: 0,
+      rewardCount: 0,
+      lootIds: [],
+    };
+    const ids =
+      item.groupLootIds.length > 0
+        ? item.groupLootIds
+        : item.consume.map((consume) => consume.lootName);
+    entry.shardCount += ids.length;
+    entry.rewardCount += 1;
+    entry.lootIds.push(...ids);
+    map.set(mapped.kind, entry);
+  }
+  const order: RerollRewardKind[] = ["hero", "skin", "other"];
+  return order
+    .map((kind) => map.get(kind))
+    .filter((entry): entry is RerollFamilySummary => Boolean(entry));
 }
 
 export function progressStateLabel(state: string): string {
