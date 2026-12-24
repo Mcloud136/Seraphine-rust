@@ -11,6 +11,7 @@
 //! installer; older clients ignore them.
 
 #![cfg_attr(windows, windows_subsystem = "windows")]
+#![allow(unused_crate_dependencies)]
 
 use base64::Engine as _;
 use serde::Deserialize;
@@ -312,15 +313,18 @@ pub fn fetch_manifest(
 /// Fetches and verifies the newest manifest and downloads the installer.
 /// An already downloaded file in the temp directory that still verifies is
 /// reused without downloading again.
+#[allow(clippy::too_many_arguments)]
 pub fn prepare_installer(
     transport: &dyn Transport,
     urls: &[String],
     cancelled: &dyn Fn() -> bool,
     on_status: &dyn Fn(&str),
+    on_target: &dyn Fn(&DownloadTarget),
     on_progress: &dyn Fn(u64, u64),
 ) -> Result<(DownloadTarget, PathBuf), String> {
     on_status("正在获取版本信息…");
     let (_manifest, target) = fetch_manifest(transport, urls)?;
+    on_target(&target);
     if cancelled() {
         return Err("已取消".into());
     }
@@ -511,35 +515,42 @@ fn main() {
 #[cfg(windows)]
 mod win {
     use super::*;
+    use ab_glyph::{Font, FontVec, PxScale, ScaleFont};
     use std::ffi::c_void;
     use std::fs::File;
     use std::io::Write;
     use std::os::windows::ffi::OsStrExt;
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use std::sync::Arc;
-    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-    use windows_sys::Win32::Graphics::Gdi::{
-        CreateFontW, DeleteObject, UpdateWindow, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS,
-        COLOR_WINDOW, DEFAULT_CHARSET, DEFAULT_PITCH, FF_DONTCARE, FW_NORMAL, HBRUSH, HFONT,
-        OUT_DEFAULT_PRECIS,
+    use tiny_skia::{
+        Color, FillRule, GradientStop, LinearGradient, Paint, PathBuilder, Pixmap, PixmapPaint,
+        Point, SpreadMode, Stroke, Transform,
     };
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+    use windows_sys::Win32::Graphics::Gdi::*;
     use windows_sys::Win32::Networking::WinHttp::*;
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-    use windows_sys::Win32::UI::Controls::{
-        InitCommonControlsEx, ICC_PROGRESS_CLASS, INITCOMMONCONTROLSEX, PBM_SETPOS, PBM_SETRANGE32,
-        PBS_SMOOTH, PROGRESS_CLASSW,
-    };
     use windows_sys::Win32::UI::HiDpi::{
         GetDpiForSystem, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
     };
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
-    const IDC_CANCEL_BTN: i32 = 1001;
     const WM_APP_PROGRESS: u32 = WM_APP + 1;
     const WM_APP_DONE: u32 = WM_APP + 2;
     const WM_APP_FAIL: u32 = WM_APP + 3;
     const WM_APP_STATUS: u32 = WM_APP + 4;
+
+    // Default skin "bat" palette from docs/design/tokens.json.
+    const BG_CANVAS: u32 = 0x14111f;
+    const BG_SURFACE: u32 = 0x1d192b;
+    const BG_SURFACE_SOFT: u32 = 0x241f37;
+    const BORDER: u32 = 0x322a4a;
+    const BORDER_STRONG: u32 = 0x463b66;
+    const ACCENT: u32 = 0x8b5cf6;
+    const ACCENT_LIGHT: u32 = 0xc4b5fd;
+    const TEXT_PRIMARY: u32 = 0xf2eeff;
+    const TEXT_SECONDARY: u32 = 0xcbc1ee;
 
     fn wide(text: &str) -> Vec<u16> {
         std::ffi::OsStr::new(text)
@@ -579,7 +590,7 @@ mod win {
     /// Redirects are followed automatically by WinHTTP.
     unsafe fn winhttp_open(url: &str) -> Result<*mut c_void, String> {
         let (host, port, path, secure) = split_url(url)?;
-        let agent = wide("SeraphineRustOnlineInstaller/1.0");
+        let agent = wide("SeraphineRustOnlineInstaller/1.1");
         let mut session = WinHttpOpen(
             agent.as_ptr(),
             WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
@@ -588,7 +599,6 @@ mod win {
             0,
         );
         if session.is_null() {
-            // Automatic proxy needs Windows 8.1+; fall back to the default.
             session = WinHttpOpen(
                 agent.as_ptr(),
                 WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
@@ -628,14 +638,6 @@ mod win {
             return Err("无法创建请求".into());
         }
         WinHttpSetTimeouts(request, 10_000, 15_000, 15_000, 6_000);
-        // Child handles keep the session alive; store session/connect on the
-        // request via the context value so one close releases everything.
-        WinHttpSetOption(
-            request,
-            WINHTTP_OPTION_CONTEXT_VALUE,
-            &(session as usize) as *const usize as *const c_void,
-            std::mem::size_of::<usize>() as u32,
-        );
         let send = WinHttpSendRequest(request, std::ptr::null(), 0, std::ptr::null(), 0, 0, 0);
         if send == 0 {
             WinHttpCloseHandle(request);
@@ -784,18 +786,258 @@ mod win {
     }
 
     // -----------------------------------------------------------------------
+    // Theme rendering helpers
+    // -----------------------------------------------------------------------
+
+    /// tiny-skia paints in premultiplied RGBA8888; the Win32 32-bit DIB expects BGRA.
+    fn bgra_premultiplied(pixmap: &Pixmap) -> Vec<u8> {
+        let data = pixmap.data();
+        let mut out = Vec::with_capacity(data.len());
+        for chunk in data.chunks_exact(4) {
+            out.push(chunk[2]);
+            out.push(chunk[1]);
+            out.push(chunk[0]);
+            out.push(chunk[3]);
+        }
+        out
+    }
+
+    fn rgb(value: u32, alpha: u8) -> Color {
+        Color::from_rgba8(
+            ((value >> 16) & 0xff) as u8,
+            ((value >> 8) & 0xff) as u8,
+            (value & 0xff) as u8,
+            alpha,
+        )
+    }
+
+    fn rounded_rect_path(x: f32, y: f32, w: f32, h: f32, radius: f32) -> Option<tiny_skia::Path> {
+        let r = radius.min(w / 2.0).min(h / 2.0);
+        let mut b = PathBuilder::new();
+        b.move_to(x + r, y);
+        b.line_to(x + w - r, y);
+        b.quad_to(x + w, y, x + w, y + r);
+        b.line_to(x + w, y + h - r);
+        b.quad_to(x + w, y + h, x + w - r, y + h);
+        b.line_to(x + r, y + h);
+        b.quad_to(x, y + h, x, y + h - r);
+        b.line_to(x, y + r);
+        b.quad_to(x, y, x + r, y);
+        b.close();
+        b.finish()
+    }
+
+    fn fill_rounded(
+        pixmap: &mut Pixmap,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        radius: f32,
+        color: Color,
+    ) {
+        if let Some(path) = rounded_rect_path(x, y, w, h, radius) {
+            let paint = Paint {
+                shader: tiny_skia::Shader::SolidColor(color),
+                anti_alias: true,
+                ..Paint::default()
+            };
+            pixmap.fill_path(
+                &path,
+                &paint,
+                FillRule::Winding,
+                Transform::identity(),
+                None,
+            );
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn stroke_rounded(
+        pixmap: &mut Pixmap,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        radius: f32,
+        color: Color,
+        width: f32,
+    ) {
+        if let Some(path) = rounded_rect_path(x, y, w, h, radius) {
+            let paint = Paint {
+                shader: tiny_skia::Shader::SolidColor(color),
+                anti_alias: true,
+                ..Paint::default()
+            };
+            let stroke = Stroke {
+                width,
+                ..Default::default()
+            };
+            pixmap.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn fill_gradient_rounded(
+        pixmap: &mut Pixmap,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        radius: f32,
+        start: Color,
+        end: Color,
+    ) {
+        if w <= 0.0 || h <= 0.0 {
+            return;
+        }
+        let Some(path) = rounded_rect_path(x, y, w, h, radius) else {
+            return;
+        };
+        let Some(shader) = LinearGradient::new(
+            Point::from_xy(x, y),
+            Point::from_xy(x + w, y),
+            vec![GradientStop::new(0.0, start), GradientStop::new(1.0, end)],
+            SpreadMode::Pad,
+            Transform::identity(),
+        ) else {
+            return;
+        };
+        let paint = Paint {
+            shader,
+            anti_alias: true,
+            ..Paint::default()
+        };
+        pixmap.fill_path(
+            &path,
+            &paint,
+            FillRule::Winding,
+            Transform::identity(),
+            None,
+        );
+    }
+
+    /// Rasterizes one line of text with ab_glyph; returns the advance width.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_text(
+        pixmap: &mut Pixmap,
+        font: &FontVec,
+        text: &str,
+        x: f32,
+        baseline: f32,
+        size: f32,
+        color: Color,
+        max_width: Option<f32>,
+    ) -> f32 {
+        let scale = PxScale::from(size);
+        let scaled = font.as_scaled(scale);
+        let mut pen_x = x;
+        let mut drawn = 0.0f32;
+        for ch in text.chars() {
+            let glyph_id = scaled.glyph_id(ch);
+            let advance = scaled.h_advance(glyph_id);
+            if let Some(limit) = max_width {
+                if drawn + advance > limit {
+                    let ell = scaled.glyph_id('…');
+                    let ell_adv = scaled.h_advance(ell);
+                    if drawn + ell_adv <= limit {
+                        let glyph =
+                            ell.with_scale_and_position(scale, ab_glyph::point(pen_x, baseline));
+                        if let Some(outline) = font.outline_glyph(glyph) {
+                            let bounds = outline.px_bounds();
+                            outline.draw(|px, py, value| {
+                                blend_pixel(
+                                    pixmap,
+                                    bounds.min.x as i32 + px as i32,
+                                    bounds.min.y as i32 + py as i32,
+                                    color,
+                                    value,
+                                );
+                            });
+                        }
+                    }
+                    break;
+                }
+            }
+            if ch != ' ' {
+                let glyph =
+                    glyph_id.with_scale_and_position(scale, ab_glyph::point(pen_x, baseline));
+                if let Some(outline) = font.outline_glyph(glyph) {
+                    let bounds = outline.px_bounds();
+                    outline.draw(|px, py, value| {
+                        blend_pixel(
+                            pixmap,
+                            bounds.min.x as i32 + px as i32,
+                            bounds.min.y as i32 + py as i32,
+                            color,
+                            value,
+                        );
+                    });
+                }
+            }
+            pen_x += advance;
+            drawn += advance;
+        }
+        drawn
+    }
+
+    fn blend_pixel(pixmap: &mut Pixmap, x: i32, y: i32, color: Color, coverage: f32) {
+        if x < 0 || y < 0 || x >= pixmap.width() as i32 || y >= pixmap.height() as i32 {
+            return;
+        }
+        let coverage = coverage.clamp(0.0, 1.0);
+        let index = ((y as u32 * pixmap.width() + x as u32) * 4) as usize;
+        let data = pixmap.data_mut();
+        let sr = color.red() * coverage;
+        let sg = color.green() * coverage;
+        let sb = color.blue() * coverage;
+        let sa = color.alpha() * coverage;
+        let dr = data[index] as f32 / 255.0;
+        let dg = data[index + 1] as f32 / 255.0;
+        let db = data[index + 2] as f32 / 255.0;
+        let da = data[index + 3] as f32 / 255.0;
+        let out_a = sa + da * (1.0 - sa);
+        if out_a <= 0.0 {
+            return;
+        }
+        let out_r = (sr + dr * (1.0 - sa)) / out_a;
+        let out_g = (sg + dg * (1.0 - sa)) / out_a;
+        let out_b = (sb + db * (1.0 - sa)) / out_a;
+        data[index] = (out_r * out_a * 255.0).round().clamp(0.0, 255.0) as u8;
+        data[index + 1] = (out_g * out_a * 255.0).round().clamp(0.0, 255.0) as u8;
+        data[index + 2] = (out_b * out_a * 255.0).round().clamp(0.0, 255.0) as u8;
+        data[index + 3] = (out_a * 255.0).round().clamp(0.0, 255.0) as u8;
+    }
+
+    /// Draws the embedded app icon PNG scaled to `size`.
+    fn draw_icon(pixmap: &mut Pixmap, icon: &Pixmap, x: i32, y: i32, size: i32) {
+        let scale = size as f32 / icon.width() as f32;
+        let paint = PixmapPaint {
+            quality: tiny_skia::FilterQuality::Bicubic,
+            ..PixmapPaint::default()
+        };
+        pixmap.draw_pixmap(
+            x,
+            y,
+            icon.as_ref(),
+            &paint,
+            Transform::from_row(scale, 0.0, 0.0, scale, x as f32, y as f32),
+            None,
+        );
+    }
+
+    // -----------------------------------------------------------------------
     // Window state
     // -----------------------------------------------------------------------
 
     struct UiState {
         manifest_urls: Vec<String>,
         hwnd: HWND,
-        progress: HWND,
-        status: HWND,
-        #[allow(dead_code)] // kept for the window lifetime; owned by the HWND tree
-        cancel_btn: HWND,
-        #[allow(dead_code)] // deleted only when the process exits
-        hfont: HFONT,
+        dpi: i32,
+        width: i32,
+        height: i32,
+        icon: Option<Pixmap>,
+        font: Option<FontVec>,
         cancelled: Arc<AtomicBool>,
         launched: AtomicBool,
         received: AtomicU64,
@@ -804,19 +1046,14 @@ mod win {
         status_text: std::sync::Mutex<String>,
         last_error: std::sync::Mutex<String>,
         last_path: std::sync::Mutex<Option<PathBuf>>,
+        hover_close: AtomicBool,
+        hover_cancel: AtomicBool,
+        pressed_cancel: AtomicBool,
     }
 
     unsafe fn state_for(hwnd: HWND) -> Option<&'static UiState> {
         let pointer = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const UiState;
         pointer.as_ref()
-    }
-
-    unsafe fn set_text(hwnd: HWND, text: &str) {
-        if hwnd.is_null() {
-            return;
-        }
-        let text_w = wide(text);
-        SetWindowTextW(hwnd, text_w.as_ptr());
     }
 
     unsafe fn post(hwnd: isize, message: u32) {
@@ -832,9 +1069,13 @@ mod win {
         if let Ok(mut path) = current.last_path.lock() {
             *path = None;
         }
+        if let Ok(mut text) = current.status_text.lock() {
+            *text = "正在获取版本信息…".to_string();
+        }
         current.cancelled.store(false, Ordering::SeqCst);
-        SendMessageW(current.progress, PBM_SETPOS, 0, 0);
-        set_text(current.status, "正在获取版本信息…");
+        current.received.store(0, Ordering::SeqCst);
+        current.total.store(0, Ordering::SeqCst);
+        post(hwnd_value, WM_APP_STATUS);
         let cancelled = Arc::clone(&current.cancelled);
         let urls = current.manifest_urls.clone();
         std::thread::spawn(move || {
@@ -847,6 +1088,13 @@ mod win {
                     let current = &*(state_ptr as *const UiState);
                     if let Ok(mut text) = current.status_text.lock() {
                         *text = status.to_string();
+                    }
+                    post(hwnd_value, WM_APP_STATUS);
+                },
+                &|target| unsafe {
+                    let current = &*(state_ptr as *const UiState);
+                    if let Ok(mut version) = current.version.lock() {
+                        *version = target.version.clone();
                     }
                     post(hwnd_value, WM_APP_STATUS);
                 },
@@ -907,12 +1155,12 @@ mod win {
         );
         if result as isize <= 32 {
             current.launched.store(false, Ordering::SeqCst);
-            let text = wide(&format!("无法启动安装程序：{}", path.display()));
-            let caption = wide(APP_NAME);
-            MessageBoxW(hwnd, text.as_ptr(), caption.as_ptr(), MB_OK | MB_ICONERROR);
+            if let Ok(mut slot) = current.last_error.lock() {
+                *slot = format!("无法启动安装程序：{}", path.display());
+            }
+            post(hwnd as isize, WM_APP_FAIL);
             return;
         }
-        // The installer owns the screen now; the bootstrapper closes itself.
         DestroyWindow(hwnd);
     }
 
@@ -931,6 +1179,350 @@ mod win {
         }
     }
 
+    unsafe fn render(current: &'static UiState, hdc: HDC) {
+        let scale = current.dpi as f32 / 96.0;
+        let width = current.width as u32;
+        let height = current.height as u32;
+        let Some(mut pixmap) = Pixmap::new(width, height) else {
+            return;
+        };
+        pixmap.fill(rgb(BG_CANVAS, 255));
+
+        // Outer rounded card surface matching the app's glass cards.
+        let card_x = scale;
+        let card_y = scale;
+        let card_w = width as f32 - scale * 2.0;
+        let card_h = height as f32 - scale * 2.0;
+        fill_rounded(
+            &mut pixmap,
+            card_x,
+            card_y,
+            card_w,
+            card_h,
+            14.0 * scale,
+            rgb(BG_SURFACE, 255),
+        );
+        stroke_rounded(
+            &mut pixmap,
+            card_x + 0.5 * scale,
+            card_y + 0.5 * scale,
+            card_w - scale,
+            card_h - scale,
+            13.5 * scale,
+            rgb(BORDER_STRONG, 255),
+            scale,
+        );
+
+        let pad = 22.0 * scale;
+
+        // Brand line: small icon + SERAPHINE Rust, like the app titlebar.
+        let icon_size = (28.0 * scale) as i32;
+        if let Some(icon) = &current.icon {
+            draw_icon(
+                &mut pixmap,
+                icon,
+                pad as i32,
+                (16.0 * scale) as i32,
+                icon_size,
+            );
+        }
+        if let Some(font) = &current.font {
+            let title_x = pad + 36.0 * scale;
+            let brand_size = 13.0 * scale;
+            let brand_baseline = 36.0 * scale;
+            let brand_width = draw_text(
+                &mut pixmap,
+                font,
+                "SERAPHINE",
+                title_x,
+                brand_baseline,
+                brand_size,
+                rgb(TEXT_PRIMARY, 255),
+                None,
+            );
+            draw_text(
+                &mut pixmap,
+                font,
+                "Rust",
+                title_x + brand_width + 6.0 * scale,
+                brand_baseline,
+                brand_size,
+                rgb(TEXT_SECONDARY, 230),
+                None,
+            );
+            draw_text(
+                &mut pixmap,
+                font,
+                "在线安装",
+                pad,
+                62.0 * scale,
+                18.0 * scale,
+                rgb(TEXT_PRIMARY, 255),
+                Some(width as f32 - pad * 2.0 - 70.0 * scale),
+            );
+        }
+
+        // Body card with the download status and the progress bar.
+        let card_body_x = pad;
+        let card_body_y = 82.0 * scale;
+        let card_body_w = width as f32 - pad * 2.0;
+        let card_body_h = 104.0 * scale;
+        fill_rounded(
+            &mut pixmap,
+            card_body_x,
+            card_body_y,
+            card_body_w,
+            card_body_h,
+            12.0 * scale,
+            rgb(BG_SURFACE_SOFT, 255),
+        );
+        stroke_rounded(
+            &mut pixmap,
+            card_body_x + 0.5 * scale,
+            card_body_y + 0.5 * scale,
+            card_body_w - scale,
+            card_body_h - scale,
+            11.5 * scale,
+            rgb(BORDER, 255),
+            scale,
+        );
+
+        let received = current.received.load(Ordering::Relaxed);
+        let total = current.total.load(Ordering::Relaxed);
+        let percent = if total > 0 {
+            ((received as u128 * 100) / total.max(1) as u128).min(100) as u32
+        } else {
+            0
+        };
+        let version = current
+            .version
+            .lock()
+            .map(|value| value.clone())
+            .unwrap_or_default();
+        let status_text = current
+            .status_text
+            .lock()
+            .map(|value| value.clone())
+            .unwrap_or_default();
+
+        let text_x = card_body_x + 14.0 * scale;
+        let text_w = card_body_w - 28.0 * scale;
+        if let Some(font) = &current.font {
+            let headline = if total > 0 {
+                format!("正在下载 {} {}…", APP_NAME, version)
+            } else if status_text.is_empty() {
+                "正在获取版本信息…".to_string()
+            } else {
+                status_text.clone()
+            };
+            draw_text(
+                &mut pixmap,
+                font,
+                &headline,
+                text_x,
+                card_body_y + 28.0 * scale,
+                15.0 * scale,
+                rgb(TEXT_PRIMARY, 255),
+                Some(text_w),
+            );
+            let detail = if total > 0 {
+                format!(
+                    "中文安装包 · {percent}% · {} / {}",
+                    format_size(received),
+                    format_size(total)
+                )
+            } else if received > 0 {
+                format!("已下载 {}", format_size(received))
+            } else {
+                "正在核对最新版本与安装包…".to_string()
+            };
+            draw_text(
+                &mut pixmap,
+                font,
+                &detail,
+                text_x,
+                card_body_y + 50.0 * scale,
+                12.0 * scale,
+                rgb(TEXT_SECONDARY, 235),
+                Some(text_w),
+            );
+        }
+
+        // Rounded progress track + gradient fill (accent -> accent light).
+        let bar_x = text_x;
+        let bar_y = card_body_y + 66.0 * scale;
+        let bar_w = text_w;
+        let bar_h = 10.0 * scale;
+        fill_rounded(
+            &mut pixmap,
+            bar_x,
+            bar_y,
+            bar_w,
+            bar_h,
+            bar_h / 2.0,
+            rgb(0x2a2440, 255),
+        );
+        if percent > 0 {
+            let fill_w = (bar_w * percent as f32 / 100.0).max(bar_h);
+            fill_gradient_rounded(
+                &mut pixmap,
+                bar_x,
+                bar_y,
+                fill_w,
+                bar_h,
+                bar_h / 2.0,
+                rgb(ACCENT, 255),
+                rgb(ACCENT_LIGHT, 255),
+            );
+        }
+
+        // Footer "取消" button.
+        let btn_w = 84.0 * scale;
+        let btn_h = 30.0 * scale;
+        let btn_x = width as f32 - pad - btn_w;
+        let btn_y = height as f32 - pad - btn_h + 2.0 * scale;
+        let cancel_hover = current.hover_cancel.load(Ordering::Relaxed);
+        let cancel_bg = if current.pressed_cancel.load(Ordering::Relaxed) {
+            rgb(ACCENT, 210)
+        } else if cancel_hover {
+            rgb(0x4a3d77, 255)
+        } else {
+            rgb(BG_SURFACE_SOFT, 255)
+        };
+        fill_rounded(
+            &mut pixmap,
+            btn_x,
+            btn_y,
+            btn_w,
+            btn_h,
+            9.0 * scale,
+            cancel_bg,
+        );
+        stroke_rounded(
+            &mut pixmap,
+            btn_x + 0.5 * scale,
+            btn_y + 0.5 * scale,
+            btn_w - scale,
+            btn_h - scale,
+            8.5 * scale,
+            rgb(BORDER_STRONG, 255),
+            scale,
+        );
+        if let Some(font) = &current.font {
+            let label = "取消";
+            let label_size = 13.0 * scale;
+            let scaled = font.as_scaled(PxScale::from(label_size));
+            let label_width: f32 = label
+                .chars()
+                .map(|ch| scaled.h_advance(scaled.glyph_id(ch)))
+                .sum();
+            draw_text(
+                &mut pixmap,
+                font,
+                label,
+                btn_x + (btn_w - label_width) / 2.0,
+                btn_y + btn_h / 2.0 + 4.5 * scale,
+                label_size,
+                rgb(TEXT_PRIMARY, 255),
+                None,
+            );
+        }
+
+        // Custom close glyph in the top-right corner (no system chrome).
+        let close_size = 26.0 * scale;
+        let close_x = width as f32 - pad - close_size;
+        let close_y = 14.0 * scale;
+        if current.hover_close.load(Ordering::Relaxed) {
+            fill_rounded(
+                &mut pixmap,
+                close_x,
+                close_y,
+                close_size,
+                close_size,
+                6.0 * scale,
+                rgb(0x3a2f5c, 190),
+            );
+        }
+        let gx0 = close_x + close_size * 0.32;
+        let gx1 = close_x + close_size * 0.68;
+        let gy0 = close_y + close_size * 0.32;
+        let gy1 = close_y + close_size * 0.68;
+        let paint = Paint {
+            shader: tiny_skia::Shader::SolidColor(rgb(TEXT_SECONDARY, 255)),
+            anti_alias: true,
+            ..Paint::default()
+        };
+        let stroke = Stroke {
+            width: 1.6 * scale,
+            ..Default::default()
+        };
+        let mut cross = PathBuilder::new();
+        cross.move_to(gx0, gy0);
+        cross.line_to(gx1, gy1);
+        cross.move_to(gx1, gy0);
+        cross.line_to(gx0, gy1);
+        if let Some(path) = cross.finish() {
+            pixmap.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
+        }
+
+        // Blit the rendered frame into the window DC.
+        let bgra = bgra_premultiplied(&pixmap);
+        let mut bmi = BITMAPINFO::default();
+        bmi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+        bmi.bmiHeader.biWidth = width as i32;
+        bmi.bmiHeader.biHeight = -(height as i32);
+        bmi.bmiHeader.biPlanes = 1;
+        bmi.bmiHeader.biBitCount = 32;
+        bmi.bmiHeader.biCompression = BI_RGB;
+        StretchDIBits(
+            hdc,
+            0,
+            0,
+            width as i32,
+            height as i32,
+            0,
+            0,
+            width as i32,
+            height as i32,
+            bgra.as_ptr() as *const c_void,
+            &bmi,
+            DIB_RGB_COLORS,
+            SRCCOPY,
+        );
+    }
+
+    unsafe fn refresh(hwnd: HWND) {
+        let mut rect = RECT::default();
+        GetClientRect(hwnd, &mut rect);
+        InvalidateRect(hwnd, &rect, 0);
+        UpdateWindow(hwnd);
+    }
+
+    unsafe fn hit_cancel(current: &'static UiState, x: i32, y: i32) -> bool {
+        let scale = current.dpi as f32 / 96.0;
+        let pad = 22.0 * scale;
+        let btn_w = 84.0 * scale;
+        let btn_h = 30.0 * scale;
+        let btn_x = current.width as f32 - pad - btn_w;
+        let btn_y = current.height as f32 - pad - btn_h + 2.0 * scale;
+        (x as f32) >= btn_x
+            && (x as f32) <= btn_x + btn_w
+            && (y as f32) >= btn_y
+            && (y as f32) <= btn_y + btn_h
+    }
+
+    unsafe fn hit_close(current: &'static UiState, x: i32, y: i32) -> bool {
+        let scale = current.dpi as f32 / 96.0;
+        let pad = 22.0 * scale;
+        let close_size = 26.0 * scale;
+        let close_x = current.width as f32 - pad - close_size;
+        let close_y = 14.0 * scale;
+        (x as f32) >= close_x
+            && (x as f32) <= close_x + close_size
+            && (y as f32) >= close_y
+            && (y as f32) <= close_y + close_size
+    }
+
     unsafe extern "system" fn wnd_proc(
         hwnd: HWND,
         message: u32,
@@ -941,40 +1533,15 @@ mod win {
             return DefWindowProcW(hwnd, message, wparam, lparam);
         };
         match message {
-            WM_APP_STATUS => {
-                if let Ok(text) = current.status_text.lock() {
-                    set_text(current.status, &text);
-                }
-                0
-            }
-            WM_APP_PROGRESS => {
-                let received = current.received.load(Ordering::Relaxed);
-                let total = current.total.load(Ordering::Relaxed);
-                if total > 0 {
-                    let percent = ((received as u128 * 100) / total.max(1) as u128) as u32;
-                    SendMessageW(current.progress, PBM_SETPOS, percent.min(100) as WPARAM, 0);
-                    let version = current
-                        .version
-                        .lock()
-                        .map(|value| value.clone())
-                        .unwrap_or_default();
-                    let text = format!(
-                        "正在下载 {} {}… {percent}%（{} / {}）",
-                        APP_NAME,
-                        version,
-                        format_size(received),
-                        format_size(total)
-                    );
-                    set_text(current.status, &text);
-                } else {
-                    let text = format!("正在下载 {}… {}", APP_NAME, format_size(received));
-                    set_text(current.status, &text);
-                }
+            WM_APP_STATUS | WM_APP_PROGRESS => {
+                refresh(hwnd);
                 0
             }
             WM_APP_DONE => {
-                SendMessageW(current.progress, PBM_SETPOS, 100, 0);
-                set_text(current.status, "下载完成，正在启动安装程序…");
+                if let Ok(mut text) = current.status_text.lock() {
+                    *text = "下载完成，正在启动安装程序…".to_string();
+                }
+                refresh(hwnd);
                 launch_installer(hwnd, current);
                 0
             }
@@ -1003,13 +1570,70 @@ mod win {
                 }
                 0
             }
-            WM_COMMAND => {
-                let id = (wparam & 0xFFFF) as i32;
-                if id == IDC_CANCEL_BTN {
+            WM_PAINT => {
+                let mut paint = PAINTSTRUCT::default();
+                let hdc = BeginPaint(hwnd, &mut paint);
+                render(current, hdc);
+                EndPaint(hwnd, &paint);
+                0
+            }
+            WM_ERASEBKGND => 1,
+            WM_NCHITTEST => {
+                let x = (lparam & 0xffff) as i16 as i32;
+                let y = ((lparam >> 16) & 0xffff) as i16 as i32;
+                let mut rect = RECT::default();
+                GetWindowRect(hwnd, &mut rect);
+                let cx = x - rect.left;
+                let cy = y - rect.top;
+                let scale = current.dpi as f32 / 96.0;
+                if hit_close(current, cx, cy) || hit_cancel(current, cx, cy) {
+                    HTCLIENT as LRESULT
+                } else if cy < (76.0 * scale) as i32 {
+                    HTCAPTION as LRESULT
+                } else {
+                    HTCLIENT as LRESULT
+                }
+            }
+            WM_MOUSEMOVE => {
+                let x = (lparam & 0xffff) as i16 as i32;
+                let y = ((lparam >> 16) & 0xffff) as i16 as i32;
+                let hover_close = hit_close(current, x, y);
+                let hover_cancel = hit_cancel(current, x, y);
+                if current.hover_close.swap(hover_close, Ordering::Relaxed) != hover_close
+                    || current.hover_cancel.swap(hover_cancel, Ordering::Relaxed) != hover_cancel
+                {
+                    refresh(hwnd);
+                }
+                0
+            }
+            WM_LBUTTONDOWN => {
+                let x = (lparam & 0xffff) as i16 as i32;
+                let y = ((lparam >> 16) & 0xffff) as i16 as i32;
+                if hit_cancel(current, x, y) {
+                    current.pressed_cancel.store(true, Ordering::SeqCst);
+                    refresh(hwnd);
+                } else if hit_close(current, x, y) {
                     if current.launched.load(Ordering::SeqCst) {
                         DestroyWindow(hwnd);
                     } else {
                         confirm_cancel(hwnd, current);
+                    }
+                }
+                0
+            }
+            WM_LBUTTONUP => {
+                let x = (lparam & 0xffff) as i16 as i32;
+                let y = ((lparam >> 16) & 0xffff) as i16 as i32;
+                let was_pressed = current.pressed_cancel.swap(false, Ordering::SeqCst);
+                if was_pressed {
+                    if hit_cancel(current, x, y) {
+                        if current.launched.load(Ordering::SeqCst) {
+                            DestroyWindow(hwnd);
+                        } else {
+                            confirm_cancel(hwnd, current);
+                        }
+                    } else {
+                        refresh(hwnd);
                     }
                 }
                 0
@@ -1031,18 +1655,19 @@ mod win {
         }
     }
 
-    /// Builds the small Chrome-style status window and runs the message loop.
+    fn load_system_font() -> Option<FontVec> {
+        let windows = std::env::var_os("WINDIR").map(PathBuf::from)?;
+        let path = windows.join("Fonts").join("msyh.ttc");
+        let bytes = fs::read(path).ok()?;
+        FontVec::try_from_vec_and_index(bytes, 0).ok()
+    }
+
+    /// Builds the themed borderless status window and runs the message loop.
     pub fn run_install(manifest_urls: &[String]) -> Result<(), String> {
         unsafe {
             SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
             let dpi = GetDpiForSystem().max(96) as i32;
             let scale = |value: i32| value * dpi / 96;
-
-            let common = INITCOMMONCONTROLSEX {
-                dwSize: std::mem::size_of::<INITCOMMONCONTROLSEX>() as u32,
-                dwICC: ICC_PROGRESS_CLASS,
-            };
-            InitCommonControlsEx(&common);
 
             let hinstance = GetModuleHandleW(std::ptr::null());
             let class_name = wide("SeraphineRustOnlineInstaller");
@@ -1058,23 +1683,22 @@ mod win {
                 hInstance: hinstance,
                 hIcon: icon_big,
                 hCursor: LoadCursorW(std::ptr::null_mut(), IDC_ARROW),
-                hbrBackground: ((COLOR_WINDOW + 1) as isize) as HBRUSH,
+                hbrBackground: std::ptr::null_mut(),
                 lpszMenuName: std::ptr::null(),
                 lpszClassName: class_name.as_ptr(),
                 hIconSm: icon_small,
             };
             RegisterClassExW(&wc);
 
-            let title = "正在安装 Seraphine Rust";
-            let width = scale(440);
-            let height = scale(176);
+            let width = scale(460);
+            let height = scale(260);
             let screen_w = GetSystemMetrics(SM_CXSCREEN);
             let screen_h = GetSystemMetrics(SM_CYSCREEN);
             let hwnd = CreateWindowExW(
-                0,
+                WS_EX_APPWINDOW,
                 class_name.as_ptr(),
-                wide(title).as_ptr(),
-                WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_VISIBLE,
+                wide("正在安装 Seraphine Rust").as_ptr(),
+                WS_POPUP | WS_VISIBLE,
                 (screen_w - width) / 2,
                 (screen_h - height) / 2,
                 width,
@@ -1087,85 +1711,31 @@ mod win {
             if hwnd.is_null() {
                 return Err("无法创建安装器窗口".into());
             }
-            let hfont = CreateFontW(
-                -scale(14),
-                0,
-                0,
-                0,
-                FW_NORMAL as i32,
-                0,
-                0,
-                0,
-                DEFAULT_CHARSET as u32,
-                OUT_DEFAULT_PRECIS as u32,
-                CLIP_DEFAULT_PRECIS as u32,
-                CLEARTYPE_QUALITY as u32,
-                (DEFAULT_PITCH | FF_DONTCARE) as u32,
-                wide("Microsoft YaHei UI").as_ptr(),
-            );
-            let margin = scale(22);
-            let status = CreateWindowExW(
-                0,
-                wide("STATIC").as_ptr(),
-                wide("正在获取版本信息…").as_ptr(),
-                WS_CHILD | WS_VISIBLE,
-                margin,
-                margin,
-                width - margin * 2,
-                scale(26),
-                hwnd,
-                std::ptr::null_mut(),
-                hinstance,
-                std::ptr::null(),
-            );
-            let progress = CreateWindowExW(
-                0,
-                PROGRESS_CLASSW,
-                std::ptr::null(),
-                WS_CHILD | WS_VISIBLE | PBS_SMOOTH,
-                margin,
-                margin + scale(36),
-                width - margin * 2,
-                scale(18),
-                hwnd,
-                std::ptr::null_mut(),
-                hinstance,
-                std::ptr::null(),
-            );
-            let cancel_btn = CreateWindowExW(
-                0,
-                wide("BUTTON").as_ptr(),
-                wide("取消").as_ptr(),
-                WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON as u32,
-                width - margin - scale(88),
-                height - scale(62),
-                scale(88),
-                scale(30),
-                hwnd,
-                IDC_CANCEL_BTN as usize as *mut c_void,
-                hinstance,
-                std::ptr::null(),
-            );
-            SendMessageW(progress, PBM_SETRANGE32, 0, 100);
-            SendMessageW(status, WM_SETFONT, hfont as WPARAM, 1);
-            SendMessageW(cancel_btn, WM_SETFONT, hfont as WPARAM, 1);
-            SendMessageW(progress, WM_SETFONT, hfont as WPARAM, 1);
+            let rgn = CreateRoundRectRgn(0, 0, width + 1, height + 1, scale(14), scale(14));
+            SetWindowRgn(hwnd, rgn, 1);
+
+            let icon = Pixmap::decode_png(include_bytes!("../assets/icon-64.png")).ok();
+            let font = load_system_font();
 
             let state = Box::new(UiState {
                 manifest_urls: manifest_urls.to_vec(),
                 hwnd,
-                progress,
-                status,
-                cancel_btn,
-                hfont,
+                dpi,
+                width,
+                height,
+                icon,
+                font,
                 cancelled: Arc::new(AtomicBool::new(false)),
                 launched: AtomicBool::new(false),
                 received: AtomicU64::new(0),
                 total: AtomicU64::new(0),
                 version: std::sync::Mutex::new(String::new()),
-                status_text: std::sync::Mutex::new(String::new()),
+                status_text: std::sync::Mutex::new("正在获取版本信息…".to_string()),
                 last_error: std::sync::Mutex::new(String::new()),
                 last_path: std::sync::Mutex::new(None),
+                hover_close: AtomicBool::new(false),
+                hover_cancel: AtomicBool::new(false),
+                pressed_cancel: AtomicBool::new(false),
             });
             let state: &'static UiState = Box::leak(state);
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, state as *const UiState as isize);
@@ -1179,8 +1749,6 @@ mod win {
                 TranslateMessage(&message);
                 DispatchMessageW(&message);
             }
-            // The process is exiting; the leaked state is reclaimed by Windows.
-            let _ = (DeleteObject(hfont), state);
             Ok(())
         }
     }
@@ -1189,7 +1757,14 @@ mod win {
     /// and print the result without launching anything.
     pub fn run_self_test(manifest_urls: &[String]) -> Result<(DownloadTarget, PathBuf), String> {
         let transport = WinHttpTransport;
-        prepare_installer(&transport, manifest_urls, &|| false, &|_| {}, &|_, _| {})
+        prepare_installer(
+            &transport,
+            manifest_urls,
+            &|| false,
+            &|_| {},
+            &|_| {},
+            &|_, _| {},
+        )
     }
 
     /// Last-resort error before any window exists.
@@ -1422,8 +1997,9 @@ mod tests {
             fail_first: true,
         };
         let urls = vec!["https://example.com/latest.json".to_string()];
-        let (_target, path) = prepare_installer(&transport, &urls, &|| false, &|_| {}, &|_, _| {})
-            .expect("nsis fallback");
+        let (_target, path) =
+            prepare_installer(&transport, &urls, &|| false, &|_| {}, &|_| {}, &|_, _| {})
+                .expect("nsis fallback");
         assert!(path.is_file());
         let downloads = transport.downloads.lock().unwrap().clone();
         assert_eq!(
@@ -1462,7 +2038,8 @@ mod tests {
         };
         let urls = vec!["https://example.com/latest.json".to_string()];
         let (target, path) =
-            prepare_installer(&transport, &urls, &|| false, &|_| {}, &|_, _| {}).expect("legacy");
+            prepare_installer(&transport, &urls, &|| false, &|_| {}, &|_| {}, &|_, _| {})
+                .expect("legacy");
         assert!(!target.is_nsis);
         assert_eq!(
             target.url,
@@ -1515,12 +2092,14 @@ mod tests {
         };
         let urls = vec!["https://example.com/latest.json".to_string()];
         let (target, path) =
-            prepare_installer(&transport, &urls, &|| false, &|_| {}, &|_, _| {}).expect("first");
+            prepare_installer(&transport, &urls, &|| false, &|_| {}, &|_| {}, &|_, _| {})
+                .expect("first");
         assert!(!target.is_nsis);
         assert!(path.is_file());
         let first_downloads = transport.downloads.lock().unwrap().len();
         let (_target, path_again) =
-            prepare_installer(&transport, &urls, &|| false, &|_| {}, &|_, _| {}).expect("second");
+            prepare_installer(&transport, &urls, &|| false, &|_| {}, &|_| {}, &|_, _| {})
+                .expect("second");
         assert_eq!(path_again, path);
         assert_eq!(transport.downloads.lock().unwrap().len(), first_downloads);
         let _ = fs::remove_file(&path);
@@ -1549,7 +2128,7 @@ mod tests {
             fail_first: false,
         };
         let urls = vec!["https://example.com/latest.json".to_string()];
-        let error = prepare_installer(&transport, &urls, &|| true, &|_| {}, &|_, _| {})
+        let error = prepare_installer(&transport, &urls, &|| true, &|_| {}, &|_| {}, &|_, _| {})
             .expect_err("cancelled");
         assert!(error.contains("取消"), "{error}");
         assert!(transport.downloads.lock().unwrap().is_empty());

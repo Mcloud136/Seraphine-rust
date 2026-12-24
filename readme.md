@@ -135,7 +135,7 @@
 
 | 渠道 | 安装包 | 说明 |
 | --- | --- | --- |
-| **在线安装器（推荐）** | [SeraphineRust-Online-Installer.exe](https://gitee.com/wxbns/seraphine-rust/raw/main/installer/online/SeraphineRust-Online-Installer.exe) · [GitHub](https://github.com/Mcloud136/Seraphine-rust/raw/main/installer/online/SeraphineRust-Online-Installer.exe) | 约 420 KB，运行后自动下载并启动最新版中文安装包；仅需下载一次 |
+| **在线安装器（推荐）** | [SeraphineRust-Online-Installer.exe](https://gitee.com/wxbns/seraphine-rust/raw/main/installer/online/SeraphineRust-Online-Installer.exe) · [GitHub](https://github.com/Mcloud136/Seraphine-rust/raw/main/installer/online/SeraphineRust-Online-Installer.exe) | 约 1 MB，运行后自动下载并启动最新版中文安装包；仅需下载一次 |
 | Gitee（离线包） | [SeraphineRust-2.2.4-setup-zh.exe](https://gitee.com/wxbns/seraphine-rust/releases/download/v2.2.4/SeraphineRust-2.2.4-setup-zh.exe) | 全中文 Inno Setup 向导，适合首次安装 |
 | Gitee | [v2.2.4 Release](https://gitee.com/wxbns/seraphine-rust/releases/tag/v2.2.4) | 中文包、NSIS、签名与 ARAM 数据 |
 | GitHub | [Seraphine.Rust_2.2.4_x64-setup.exe](https://github.com/Mcloud136/Seraphine-rust/releases/download/v2.2.4/Seraphine.Rust_2.2.4_x64-setup.exe) | NSIS 自动更新包，与更新器下载的是同一个 |
@@ -173,7 +173,7 @@
 
 ## 在线安装器
 
-`SeraphineRust-Online-Installer.exe`（约 420 KB）是复用式引导器：每次运行读取 `updater/latest.json`（Gitee 优先、GitHub 回退），默认下载最新版中文 Inno 安装包，校验 SHA-256 后直接启动安装程序；中文包不可用时会回退到带签名校验的 NSIS 自动更新包。它不需要随版本重建，发布流水线会把它一并附在 Release 资产中。
+`SeraphineRust-Online-Installer.exe`（约 1 MB）是复用式引导器：每次运行读取 `updater/latest.json`（Gitee 优先、GitHub 回退），默认下载最新版中文 Inno 安装包，校验 SHA-256 后直接启动安装程序；中文包不可用时会回退到带签名校验的 NSIS 自动更新包。它不需要随版本重建，发布流水线会把它一并附在 Release 资产中。
 
 ## 更新机制
 
