@@ -116,3 +116,8 @@ theme-assets/
 /rust/app/src-tauri/resources/theme-assets/*
 !/rust/app/src-tauri/resources/theme-assets/
 !/rust/app/src-tauri/resources/theme-assets/.gitkeep
+
+# The reusable online installer binary is committed on purpose so release
+# workflows attach it without rebuilding; keep a narrow allowlist.
+/installer/online/*.exe
+!/installer/online/SeraphineRust-Online-Installer.exe

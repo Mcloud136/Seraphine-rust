@@ -1,0 +1,29 @@
+#include <winver.h>
+
+1 ICON "assets/app.ico"
+
+#pragma code_page(65001)
+1 VERSIONINFO
+FILEVERSION     1,0,0,0
+PRODUCTVERSION  1,0,0,0
+FILEOS          VOS__WINDOWS32
+FILETYPE        VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "080404b0"
+        BEGIN
+            VALUE "CompanyName",      "Mcloud"
+            VALUE "FileDescription",  "Seraphine Rust Online Installer"
+            VALUE "FileVersion",      "1.0.0"
+            VALUE "InternalName",     "seraphine-online-installer"
+            VALUE "OriginalFilename", "SeraphineRust-Online-Installer.exe"
+            VALUE "ProductName",      "Seraphine Rust"
+            VALUE "ProductVersion",   "1.0.0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0804, 1200
+    END
+END

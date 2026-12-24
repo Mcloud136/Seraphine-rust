@@ -35,6 +35,12 @@ enum Command {
         pub_date: String,
         #[arg(long, default_value = "windows-x86_64")]
         platform: String,
+        #[arg(long, default_value = "")]
+        zh_url: String,
+        #[arg(long, default_value = "")]
+        sha256: String,
+        #[arg(long, default_value = "")]
+        zh_sha256: String,
         #[arg(long, default_value = "latest.json")]
         output: PathBuf,
     },
@@ -44,6 +50,12 @@ enum Command {
         input: PathBuf,
         #[arg(long)]
         url: String,
+        #[arg(long, default_value = "")]
+        zh_url: String,
+        #[arg(long, default_value = "")]
+        sha256: String,
+        #[arg(long, default_value = "")]
+        zh_sha256: String,
         #[arg(long)]
         output: PathBuf,
     },
@@ -86,19 +98,41 @@ fn main() -> Result<()> {
             notes,
             pub_date,
             platform,
+            zh_url,
+            sha256,
+            zh_sha256,
             output,
         } => {
             let signature = fs::read_to_string(&signature)
                 .with_context(|| format!("read signature {}", signature.display()))?;
-            let manifest = build_manifest(&signature, &version, &url, &notes, &pub_date, &platform);
+            let extras = Extras {
+                zh_url,
+                sha256,
+                zh_sha256,
+            };
+            let manifest = build_manifest_with_extras(
+                &signature, &version, &url, &notes, &pub_date, &platform, &extras,
+            );
             write_json(&output, &manifest)?;
             println!("wrote {} version={version}", output.display());
         }
-        Command::RewriteManifest { input, url, output } => {
+        Command::RewriteManifest {
+            input,
+            url,
+            zh_url,
+            sha256,
+            zh_sha256,
+            output,
+        } => {
             let bytes = fs::read(&input).with_context(|| format!("read {}", input.display()))?;
             let mut manifest: Value = serde_json::from_slice(&bytes)
                 .with_context(|| format!("parse {}", input.display()))?;
-            rewrite_manifest(&mut manifest, &url)?;
+            let extras = Extras {
+                zh_url,
+                sha256,
+                zh_sha256,
+            };
+            rewrite_manifest(&mut manifest, &url, &extras)?;
             write_json(&output, &manifest)?;
             println!("wrote {}", output.display());
         }
@@ -141,6 +175,14 @@ fn main() -> Result<()> {
     Ok(())
 }
 
+#[derive(Default, Clone)]
+struct Extras {
+    zh_url: String,
+    sha256: String,
+    zh_sha256: String,
+}
+
+#[cfg(test)]
 fn build_manifest(
     signature: &str,
     version: &str,
@@ -149,20 +191,54 @@ fn build_manifest(
     pub_date: &str,
     platform: &str,
 ) -> Value {
+    build_manifest_with_extras(
+        signature,
+        version,
+        url,
+        notes,
+        pub_date,
+        platform,
+        &Extras::default(),
+    )
+}
+
+/// Adds optional companion fields for the online installer. Old Tauri updaters
+/// ignore unknown platform fields, so existing clients keep updating as before.
+fn build_manifest_with_extras(
+    signature: &str,
+    version: &str,
+    url: &str,
+    notes: &str,
+    pub_date: &str,
+    platform: &str,
+    extras: &Extras,
+) -> Value {
+    let mut entry = serde_json::Map::new();
+    entry.insert("signature".into(), Value::String(signature.trim().into()));
+    entry.insert("url".into(), Value::String(url.into()));
+    if !extras.sha256.is_empty() {
+        entry.insert("sha256".into(), Value::String(extras.sha256.trim().into()));
+    }
+    if !extras.zh_url.is_empty() {
+        entry.insert("zhUrl".into(), Value::String(extras.zh_url.trim().into()));
+    }
+    if !extras.zh_sha256.is_empty() {
+        entry.insert(
+            "zhSha256".into(),
+            Value::String(extras.zh_sha256.trim().into()),
+        );
+    }
     json!({
         "version": version,
         "notes": notes,
         "pub_date": pub_date,
         "platforms": {
-            platform: {
-                "signature": signature.trim(),
-                "url": url,
-            }
+            platform: Value::Object(entry)
         }
     })
 }
 
-fn rewrite_manifest(manifest: &mut Value, url: &str) -> Result<()> {
+fn rewrite_manifest(manifest: &mut Value, url: &str, extras: &Extras) -> Result<()> {
     let platform = manifest
         .get_mut("platforms")
         .and_then(Value::as_object_mut)
@@ -170,6 +246,18 @@ fn rewrite_manifest(manifest: &mut Value, url: &str) -> Result<()> {
         .and_then(Value::as_object_mut)
         .context("manifest has no windows-x86_64 platform")?;
     platform.insert("url".into(), Value::String(url.into()));
+    if !extras.sha256.is_empty() {
+        platform.insert("sha256".into(), Value::String(extras.sha256.trim().into()));
+    }
+    if !extras.zh_url.is_empty() {
+        platform.insert("zhUrl".into(), Value::String(extras.zh_url.trim().into()));
+    }
+    if !extras.zh_sha256.is_empty() {
+        platform.insert(
+            "zhSha256".into(),
+            Value::String(extras.zh_sha256.trim().into()),
+        );
+    }
     Ok(())
 }
 
@@ -461,6 +549,49 @@ mod tests {
         assert_eq!(platform["signature"], "sig");
         assert_eq!(platform["url"], "https://example.com/a.exe");
         assert_eq!(manifest["version"], "2.0.2");
+        assert!(platform.get("sha256").is_none());
+        assert!(platform.get("zhUrl").is_none());
+    }
+
+    #[test]
+    fn manifest_extras_are_optional_and_round_trip() {
+        let extras = Extras {
+            zh_url: " https://example.com/zh.exe ".into(),
+            sha256: "AA".into(),
+            zh_sha256: "BB".into(),
+        };
+        let manifest = build_manifest_with_extras(
+            "sig",
+            "2.2.5",
+            "https://example.com/a.exe",
+            "notes",
+            "2026-12-24T00:00:00Z",
+            "windows-x86_64",
+            &extras,
+        );
+        let platform = &manifest["platforms"]["windows-x86_64"];
+        assert_eq!(platform["url"], "https://example.com/a.exe");
+        assert_eq!(platform["sha256"], "AA");
+        assert_eq!(platform["zhUrl"], "https://example.com/zh.exe");
+        assert_eq!(platform["zhSha256"], "BB");
+
+        let mut rewritten = manifest.clone();
+        rewrite_manifest(
+            &mut rewritten,
+            "https://gitee.com/example/a.exe",
+            &Extras {
+                zh_url: "https://gitee.com/example/zh.exe".into(),
+                sha256: String::new(),
+                zh_sha256: String::new(),
+            },
+        )
+        .expect("rewrite");
+        let platform = &rewritten["platforms"]["windows-x86_64"];
+        assert_eq!(platform["url"], "https://gitee.com/example/a.exe");
+        assert_eq!(platform["zhUrl"], "https://gitee.com/example/zh.exe");
+        // Empty extras keep whatever the input already carried.
+        assert_eq!(platform["sha256"], "AA");
+        assert_eq!(platform["zhSha256"], "BB");
     }
 
     #[test]
@@ -469,7 +600,7 @@ mod tests {
             "version": "2.0.2",
             "platforms": { "windows-x86_64": { "signature": "sig", "url": "old" } }
         });
-        rewrite_manifest(&mut manifest, "new").expect("rewrite");
+        rewrite_manifest(&mut manifest, "new", &Extras::default()).expect("rewrite");
         assert_eq!(
             manifest["platforms"]["windows-x86_64"]["url"],
             Value::String("new".into())
