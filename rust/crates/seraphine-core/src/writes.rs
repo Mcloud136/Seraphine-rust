@@ -368,6 +368,7 @@ fn allowed(method: &str, path: &str) -> bool {
     match (method, path) {
         ("POST", "/riotclient/kill-and-restart-ux")
         | ("POST", "/lol-matchmaking/v1/ready-check/accept")
+        | ("POST", "/lol-lobby-team-builder/v1/ready-check/accept")
         | ("POST", "/lol-gameflow/v1/reconnect")
         | ("POST", "/lol-lobby/v2/play-again")
         | ("POST", "/lol-spectator/v1/spectate/launch")
@@ -379,6 +380,9 @@ fn allowed(method: &str, path: &str) -> bool {
         | ("PATCH", "/lol-champ-select/v1/session/my-selection") => true,
         ("PATCH", value) => action_id(value).is_some(),
         ("POST", value) => {
+            if pre_end_complete(value) {
+                return true;
+            }
             let segments = value.split('/').collect::<Vec<_>>();
             (segments.len() == 7
                 && segments[1..4] == ["lol-champ-select", "v1", "session"]
@@ -392,6 +396,22 @@ fn allowed(method: &str, path: &str) -> bool {
         }
         _ => false,
     }
+}
+
+const PRE_END_COMPLETE_PREFIX: &str = "/lol-pre-end-of-game/v1/complete/";
+
+/// The post-game progression screens (honor vote, level-up / mission / ranked
+/// celebrations) are advanced by `POST /lol-pre-end-of-game/v1/complete/{name}`.
+/// Only a single plain sequence name is accepted, so the allowlist can never
+/// turn into an arbitrary-endpoint write.
+fn pre_end_complete(path: &str) -> bool {
+    let Some(name) = path.strip_prefix(PRE_END_COMPLETE_PREFIX) else {
+        return false;
+    };
+    !name.is_empty()
+        && name.chars().all(|character| {
+            character.is_ascii_alphanumeric() || character == '-' || character == '_'
+        })
 }
 
 fn action_id(path: &str) -> Option<u64> {
@@ -425,6 +445,10 @@ mod tests {
     #[test]
     fn allowlist_covers_only_expected_writes() {
         assert!(allowed("POST", "/lol-matchmaking/v1/ready-check/accept"));
+        assert!(allowed(
+            "POST",
+            "/lol-lobby-team-builder/v1/ready-check/accept"
+        ));
         assert!(allowed("POST", "/lol-lobby/v2/play-again"));
         assert!(allowed("PATCH", "/lol-champ-select/v1/session/actions/42"));
         assert!(allowed(
@@ -446,6 +470,44 @@ mod tests {
         assert!(!allowed(
             "POST",
             "/lol-summoner/v1/current-summoner/summoner-profile/extra"
+        ));
+        assert!(!allowed(
+            "POST",
+            "/lol-lobby-team-builder/v1/ready-check/accept/extra"
+        ));
+        assert!(!allowed(
+            "POST",
+            "/lol-lobby-team-builder/v1/ready-check/accept/"
+        ));
+        assert!(!allowed(
+            "GET",
+            "/lol-lobby-team-builder/v1/ready-check/accept"
+        ));
+        assert!(!allowed(
+            "PUT",
+            "/lol-lobby-team-builder/v1/ready-check/accept"
+        ));
+        assert!(allowed(
+            "POST",
+            "/lol-pre-end-of-game/v1/complete/honor-vote"
+        ));
+        assert!(allowed(
+            "POST",
+            "/lol-pre-end-of-game/v1/complete/ranked-celebration"
+        ));
+        assert!(!allowed("POST", "/lol-pre-end-of-game/v1/complete/"));
+        assert!(!allowed("POST", "/lol-pre-end-of-game/v1/complete/a/b"));
+        assert!(!allowed(
+            "POST",
+            "/lol-pre-end-of-game/v1/complete/../skipped"
+        ));
+        assert!(!allowed(
+            "GET",
+            "/lol-pre-end-of-game/v1/complete/honor-vote"
+        ));
+        assert!(!allowed(
+            "POST",
+            "/lol-pre-end-of-game/v1/skip-pre-end-of-game"
         ));
         assert!(!allowed("POST", "/lol-lobby/v2/play-again/extra"));
         assert!(!allowed("POST", "/lol-lobby/v2/play-again/"));

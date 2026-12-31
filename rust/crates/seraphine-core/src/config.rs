@@ -163,6 +163,8 @@ pub struct FunctionConfig {
     pub career_games_number: u64,
     #[serde(default = "default_true")]
     pub enable_auto_accept_matching: bool,
+    #[serde(default = "default_true")]
+    pub enable_auto_play_again: bool,
     #[serde(default)]
     pub enable_auto_ban_champion: bool,
     #[serde(default)]
@@ -226,6 +228,7 @@ impl Default for FunctionConfig {
             auto_show_opgg: true,
             career_games_number: default_career_games(),
             enable_auto_accept_matching: true,
+            enable_auto_play_again: true,
             enable_auto_ban_champion: false,
             enable_auto_reconnect: false,
             enable_auto_select_champion: false,
@@ -1205,6 +1208,23 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(backups.len(), 1);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn auto_play_again_defaults_on_and_old_configs_still_load() {
+        assert!(FunctionConfig::default().enable_auto_play_again);
+
+        let old: FunctionConfig = serde_json::from_value(serde_json::json!({
+            "autoShowOpgg": true
+        }))
+        .expect("old function config");
+        assert!(old.enable_auto_play_again);
+
+        let disabled: FunctionConfig = serde_json::from_value(serde_json::json!({
+            "enableAutoPlayAgain": false
+        }))
+        .expect("disabled function config");
+        assert!(!disabled.enable_auto_play_again);
     }
 
     #[test]

@@ -45,6 +45,7 @@ export interface FunctionConfig {
   autoShowOpgg: boolean;
   careerGamesNumber: number;
   enableAutoAcceptMatching: boolean;
+  enableAutoPlayAgain: boolean;
   enableAutoBanChampion: boolean;
   enableAutoReconnect: boolean;
   enableAutoSelectChampion: boolean;

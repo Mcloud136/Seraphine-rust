@@ -385,6 +385,14 @@ export default function GameFunctionsPage({
               onChange={(_, data) => update("enableAutoReconnect", data.checked)}
             />
           </Field>
+          <Field label="对局结束自动返回房间">
+            <Switch
+              checked={draft.enableAutoPlayAgain}
+              onChange={(_, data) =>
+                update("enableAutoPlayAgain", data.checked)
+              }
+            />
+          </Field>
           <Field label="自动接受换位（楼层交换）">
             <Switch
               checked={draft.autoAcceptCeilSwap}

@@ -40,6 +40,11 @@ pub(crate) struct AppState {
     /// Coordinates the "flush the settings before closing" handshake.
     close_flush: CloseFlush,
     reconnect_running: AtomicBool,
+    ready_check_running: AtomicBool,
+    ready_check_handled: AtomicBool,
+    play_again_running: AtomicBool,
+    play_again_handled: AtomicBool,
+    pre_end_running: AtomicBool,
     catalog_refreshing: AtomicBool,
 }
 
@@ -545,6 +550,45 @@ fn is_elevated() -> bool {
     false
 }
 
+/// Last-resort elevation: when the PE manifest was rewritten or stripped (seen
+/// in the field on a build whose embedded manifest was rejected by Windows),
+/// a standard-user process still re-launches itself through the `runas` verb.
+/// The elevated child inherits the full command line, so the single-instance
+/// plugin keeps one window and the original standard process exits.
+#[cfg(windows)]
+fn relaunch_elevated() -> bool {
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+    let Ok(exe) = std::env::current_exe() else {
+        return false;
+    };
+    let operation: Vec<u16> = "runas".encode_utf16().chain(std::iter::once(0)).collect();
+    let file: Vec<u16> = exe
+        .to_string_lossy()
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    // SAFETY: both buffers are NUL terminated and outlive the call; the
+    // working directory and show-state arguments are optional.
+    let result = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            operation.as_ptr(),
+            file.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    result as isize > 32
+}
+
+#[cfg(not(windows))]
+fn relaunch_elevated() -> bool {
+    false
+}
+
 /// Canvas colour of the active skin, used as the window/webview background so
 /// the window is not white between creation and the first page paint.
 /// `None` keeps the transparent/Mica path for the future "no skin" mode.
@@ -856,6 +900,321 @@ fn spawn_auto_reconnect(app: tauri::AppHandle) {
             .reconnect_running
             .store(false, Ordering::SeqCst);
     });
+}
+
+const READY_CHECK_ACCEPT_MATCHMAKING: &str = "/lol-matchmaking/v1/ready-check/accept";
+const READY_CHECK_ACCEPT_TEAM_BUILDER: &str =
+    "/lol-lobby-team-builder/v1/ready-check/accept";
+
+/// Team-builder queues (云顶之弈 and the other AFK-check queues) accept a ready
+/// check through the team-builder plugin; classic queues use the matchmaking
+/// plugin. The other endpoint stays as a fallback so a client-side routing
+/// change never leaves the ready check unanswered.
+fn ready_check_accept_paths(tft: bool) -> [&'static str; 2] {
+    if tft {
+        [
+            READY_CHECK_ACCEPT_TEAM_BUILDER,
+            READY_CHECK_ACCEPT_MATCHMAKING,
+        ]
+    } else {
+        [
+            READY_CHECK_ACCEPT_MATCHMAKING,
+            READY_CHECK_ACCEPT_TEAM_BUILDER,
+        ]
+    }
+}
+
+fn is_tft_session(session: &Value) -> bool {
+    let Some(queue) = session.pointer("/gameData/queue") else {
+        return false;
+    };
+    let field = |key: &str| queue.get(key).and_then(Value::as_str).unwrap_or_default();
+    field("gameMode").eq_ignore_ascii_case("TFT")
+        || field("type").to_ascii_uppercase().contains("TFT")
+}
+
+fn ready_check_enabled(state: &AppState) -> bool {
+    state
+        .config
+        .peek()
+        .map(|config| config.functions.enable_auto_accept_matching)
+        .unwrap_or(true)
+}
+
+fn trigger_ready_check_accept(handle: &tauri::AppHandle, epoch: u64, seq: u64) {
+    let state = handle.state::<AppState>();
+    if !ready_check_enabled(&state) {
+        return;
+    }
+    if state.ready_check_running.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    if state.ready_check_handled.swap(true, Ordering::SeqCst) {
+        state.ready_check_running.store(false, Ordering::SeqCst);
+        return;
+    }
+    let app = handle.clone();
+    tauri::async_runtime::spawn(async move {
+        auto_accept_ready_check(app, epoch, seq).await;
+    });
+}
+
+async fn auto_accept_ready_check(app: tauri::AppHandle, epoch: u64, seq: u64) {
+    let state = app.state::<AppState>();
+    let config = state.config.snapshot().await;
+    if !config.functions.enable_auto_accept_matching {
+        state.ready_check_handled.store(false, Ordering::SeqCst);
+        state.ready_check_running.store(false, Ordering::SeqCst);
+        return;
+    }
+    if config.functions.auto_accept_matching_delay > 0 {
+        tokio::time::sleep(std::time::Duration::from_secs(
+            config.functions.auto_accept_matching_delay,
+        ))
+        .await;
+    }
+    let phase = state
+        .session
+        .lcu_get_fresh("/lol-gameflow/v1/gameflow-phase")
+        .await
+        .unwrap_or(Value::Null);
+    if phase.as_str() != Some("ReadyCheck") {
+        state.ready_check_handled.store(false, Ordering::SeqCst);
+        state.ready_check_running.store(false, Ordering::SeqCst);
+        return;
+    }
+    let tft = state
+        .session
+        .lcu_get_fresh("/lol-gameflow/v1/session")
+        .await
+        .ok()
+        .is_some_and(|session| is_tft_session(&session));
+    let paths = ready_check_accept_paths(tft);
+    let mut last_error = None;
+    for round in 0..3u32 {
+        for path in paths {
+            let tag = if path == READY_CHECK_ACCEPT_TEAM_BUILDER {
+                "team-builder"
+            } else {
+                "matchmaking"
+            };
+            let operation_id =
+                format!("ready-check-{tag}:{epoch}:{seq}:{round}:{}", unix_millis());
+            match state
+                .writes
+                .execute(&operation_id, "POST", path, None)
+                .await
+            {
+                Ok(_) => {
+                    log::info!("auto accepted match ({tag})");
+                    state.ready_check_running.store(false, Ordering::SeqCst);
+                    return;
+                }
+                Err(error) => {
+                    last_error = Some(error);
+                    let phase = state
+                        .session
+                        .lcu_get_fresh("/lol-gameflow/v1/gameflow-phase")
+                        .await
+                        .unwrap_or(Value::Null);
+                    if phase.as_str() != Some("ReadyCheck") {
+                        log::info!("auto accept skipped: ready check already resolved");
+                        state.ready_check_handled.store(false, Ordering::SeqCst);
+                        state.ready_check_running.store(false, Ordering::SeqCst);
+                        return;
+                    }
+                }
+            }
+        }
+        if round < 2 {
+            tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        }
+    }
+    if let Some(error) = last_error {
+        log::warn!("auto accept failed: {error}");
+    }
+    // The ready check may still be open (for example the client was not
+    // ready to accept yet); let the 1-second fallback poll try again.
+    state.ready_check_handled.store(false, Ordering::SeqCst);
+    state.ready_check_running.store(false, Ordering::SeqCst);
+}
+
+const PRE_END_CURRENT_EVENT: &str = "/lol-pre-end-of-game/v1/currentSequenceEvent";
+const PRE_END_COMPLETE_PREFIX: &str = "/lol-pre-end-of-game/v1/complete/";
+/// A client that stops responding must not keep the completion loop running
+/// forever; after this many consecutive failures the 1-second fallback poll
+/// starts a fresh attempt.
+const PRE_END_MAX_FAILURES: u32 = 5;
+
+/// The post-game progression screens (honor vote and the level-up / mission /
+/// ranked celebrations) only advance when the client UI calls
+/// `POST /lol-pre-end-of-game/v1/complete/{name}` for the active event. Doing
+/// that for the user turns the post-game screens straight into the settled
+/// `EndOfGame` phase, where the automatic play-again switch can take over.
+fn trigger_pre_end_advance(handle: &tauri::AppHandle) {
+    let state = handle.state::<AppState>();
+    if !auto_play_again_enabled(&state) {
+        return;
+    }
+    if state.pre_end_running.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let app = handle.clone();
+    tauri::async_runtime::spawn(async move {
+        advance_pre_end_sequence(app).await;
+    });
+}
+
+async fn advance_pre_end_sequence(app: tauri::AppHandle) {
+    let state = app.state::<AppState>();
+    let mut failures = 0u32;
+    let mut last_completed: Option<(String, Instant)> = None;
+    loop {
+        if !auto_play_again_enabled(&state) {
+            break;
+        }
+        let phase = state
+            .session
+            .lcu_get_fresh("/lol-gameflow/v1/gameflow-phase")
+            .await
+            .unwrap_or(Value::Null);
+        if phase.as_str() != Some("PreEndOfGame") {
+            break;
+        }
+        let current = state
+            .session
+            .lcu_get_optional(PRE_END_CURRENT_EVENT)
+            .await
+            .ok()
+            .flatten()
+            .and_then(|value| value.get("name").and_then(Value::as_str).map(str::to_string));
+        let Some(name) = current.filter(|name| !name.is_empty()) else {
+            failures += 1;
+            if failures >= PRE_END_MAX_FAILURES {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+            continue;
+        };
+        if let Some((last_name, completed_at)) = &last_completed {
+            // The next sequence event is published a beat after the previous
+            // one completes; do not re-POST the same name within 2 seconds
+            // (a duplicate complete is a harmless 204, but needless writes
+            // must not pile up while the client switches screens).
+            if last_name == &name && completed_at.elapsed() < std::time::Duration::from_secs(2) {
+                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                continue;
+            }
+        }
+        let operation_id = format!("pre-end-complete:{name}:{}", unix_millis());
+        let path = format!("{PRE_END_COMPLETE_PREFIX}{name}");
+        match state
+            .writes
+            .execute(&operation_id, "POST", &path, None)
+            .await
+        {
+            Ok(_) => {
+                log::info!("auto completed post-game sequence: {name}");
+                failures = 0;
+                last_completed = Some((name, Instant::now()));
+                tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+            }
+            Err(error) => {
+                failures += 1;
+                log::warn!("auto complete post-game sequence {name} failed: {error}");
+                if failures >= PRE_END_MAX_FAILURES {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            }
+        }
+    }
+    state.pre_end_running.store(false, Ordering::SeqCst);
+}
+
+fn auto_play_again_enabled(state: &AppState) -> bool {
+    state
+        .config
+        .peek()
+        .map(|config| config.functions.enable_auto_play_again)
+        .unwrap_or(true)
+}
+
+fn trigger_auto_play_again(handle: &tauri::AppHandle, epoch: u64, seq: u64) {
+    let state = handle.state::<AppState>();
+    if !auto_play_again_enabled(&state) {
+        return;
+    }
+    if state.play_again_running.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    if state.play_again_handled.swap(true, Ordering::SeqCst) {
+        state.play_again_running.store(false, Ordering::SeqCst);
+        return;
+    }
+    let app = handle.clone();
+    tauri::async_runtime::spawn(async move {
+        auto_play_again(app, epoch, seq).await;
+    });
+}
+
+async fn auto_play_again(app: tauri::AppHandle, epoch: u64, seq: u64) {
+    let state = app.state::<AppState>();
+    let config = state.config.snapshot().await;
+    if !config.functions.enable_auto_play_again {
+        state.play_again_handled.store(false, Ordering::SeqCst);
+        state.play_again_running.store(false, Ordering::SeqCst);
+        return;
+    }
+    let mut last_error = None;
+    for attempt in 0..6u32 {
+        let phase = state
+            .session
+            .lcu_get_fresh("/lol-gameflow/v1/gameflow-phase")
+            .await
+            .unwrap_or(Value::Null);
+        if !auto_play_again_phase(phase.as_str().unwrap_or_default()) {
+            log::info!("auto play-again skipped: phase={phase:?}");
+            state.play_again_handled.store(false, Ordering::SeqCst);
+            break;
+        }
+        let operation_id = format!("play-again:{epoch}:{seq}:{attempt}:{}", unix_millis());
+        match state
+            .writes
+            .execute(
+                &operation_id,
+                "POST",
+                "/lol-lobby/v2/play-again",
+                None,
+            )
+            .await
+        {
+            Ok(_) => {
+                log::info!("auto play-again: returned to room");
+                break;
+            }
+            Err(error) => {
+                last_error = Some(error);
+                let phase = state
+                    .session
+                    .lcu_get_fresh("/lol-gameflow/v1/gameflow-phase")
+                    .await
+                    .unwrap_or(Value::Null);
+                if !auto_play_again_phase(phase.as_str().unwrap_or_default()) {
+                    log::info!("auto play-again skipped: phase={phase:?}");
+                    state.play_again_handled.store(false, Ordering::SeqCst);
+                    break;
+                }
+                if attempt < 5 {
+                    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                }
+            }
+        }
+    }
+    if let Some(error) = last_error {
+        log::warn!("auto play-again failed: {error}");
+    }
+    state.play_again_running.store(false, Ordering::SeqCst);
 }
 
 #[tauri::command]
@@ -1698,6 +2057,12 @@ fn play_again_allowed(phase: &str) -> bool {
     matches!(phase, "EndOfGame" | "PreEndOfGame" | "WaitingForStats")
 }
 
+/// The automatic return fires only once the settled post-game screen
+/// (`EndOfGame`) is on screen, leaving the earlier stats/honor screens alone.
+fn auto_play_again_phase(phase: &str) -> bool {
+    phase == "EndOfGame"
+}
+
 /// One-click repair: leave a stuck post-game screen via play-again, then run
 /// the elevated window fixer. A missing lobby/game (404/409) is expected and
 /// must not prevent the window repair.
@@ -2332,6 +2697,17 @@ fn main() {
         "privileges: {}",
         if is_elevated() { "administrator" } else { "standard user" }
     ));
+    if !is_elevated() {
+        // The manifest should have elevated us already. If Windows did not
+        // (for example an older or rewritten manifest), re-launch through the
+        // runas verb once and let the elevated copy own the window. A UAC
+        // refusal leaves the standard process running instead of exiting.
+        if relaunch_elevated() {
+            startup_log("requested administrator rights through runas");
+            return;
+        }
+        startup_log("administrator elevation was declined; continuing as standard user");
+    }
     startup_log(format!(
         "Seraphine Rust {} ({}) starting",
         env!("CARGO_PKG_VERSION"),
@@ -2437,6 +2813,11 @@ fn main() {
             close_to_tray: AtomicBool::new(startup_config.general.enable_close_to_tray),
             close_flush: CloseFlush::default(),
             reconnect_running: AtomicBool::new(false),
+            ready_check_running: AtomicBool::new(false),
+            ready_check_handled: AtomicBool::new(false),
+            play_again_running: AtomicBool::new(false),
+            play_again_handled: AtomicBool::new(false),
+            pre_end_running: AtomicBool::new(false),
             catalog_refreshing: AtomicBool::new(false),
         })
         .on_window_event(|window, event| {
@@ -2659,6 +3040,11 @@ fn main() {
                 while let Ok(event) = events.recv().await {
                     match &event {
                         seraphine_core::SessionEvent::Connected { info } => {
+                            {
+                                let state = handle.state::<AppState>();
+                                state.ready_check_handled.store(false, Ordering::SeqCst);
+                                state.play_again_handled.store(false, Ordering::SeqCst);
+                            }
                             log::info!(
                                 "lcu connected pid={} port={} server={} epoch={}",
                                 info.pid,
@@ -2673,6 +3059,11 @@ fn main() {
                             });
                         }
                         seraphine_core::SessionEvent::Disconnected { reason } => {
+                            {
+                                let state = handle.state::<AppState>();
+                                state.ready_check_handled.store(false, Ordering::SeqCst);
+                                state.play_again_handled.store(false, Ordering::SeqCst);
+                            }
                             log::warn!("lcu disconnected: {reason}");
                             hide_opgg_window(&handle);
                         }
@@ -2688,74 +3079,12 @@ fn main() {
                         } if uri.ends_with("gameflow-phase")
                             && data.as_str() == Some("ReadyCheck") =>
                         {
+                            {
+                                let state = handle.state::<AppState>();
+                                state.play_again_handled.store(false, Ordering::SeqCst);
+                            }
                             automation::reset(&handle);
-                            let accept_handle = handle.clone();
-                            let epoch = *epoch;
-                            let seq = *seq;
-                            tauri::async_runtime::spawn(async move {
-                                let state = accept_handle.state::<AppState>();
-                                let config = state.config.snapshot().await;
-                                if !config.functions.enable_auto_accept_matching {
-                                    return;
-                                }
-                                if config.functions.auto_accept_matching_delay > 0 {
-                                    tokio::time::sleep(std::time::Duration::from_secs(
-                                        config.functions.auto_accept_matching_delay,
-                                    ))
-                                    .await;
-                                }
-                                let phase = state
-                                    .session
-                                    .lcu_get_fresh("/lol-gameflow/v1/gameflow-phase")
-                                    .await
-                                    .unwrap_or(Value::Null);
-                                if phase.as_str() != Some("ReadyCheck") {
-                                    return;
-                                }
-                                let mut last_error = None;
-                                for attempt in 0..3 {
-                                    let operation_id =
-                                        format!("ready-check:{epoch}:{seq}:{attempt}");
-                                    match state
-                                        .writes
-                                        .execute(
-                                            &operation_id,
-                                            "POST",
-                                            "/lol-matchmaking/v1/ready-check/accept",
-                                            None,
-                                        )
-                                        .await
-                                    {
-                                        Ok(_) => {
-                                            log::info!("auto accepted match");
-                                            return;
-                                        }
-                                        Err(error) => {
-                                            last_error = Some(error);
-                                            let phase = state
-                                                .session
-                                                .lcu_get_fresh(
-                                                    "/lol-gameflow/v1/gameflow-phase",
-                                                )
-                                                .await
-                                                .unwrap_or(Value::Null);
-                                            if phase.as_str() != Some("ReadyCheck") {
-                                                log::info!(
-                                                    "auto accept skipped: ready check already resolved"
-                                                );
-                                                return;
-                                            }
-                                            tokio::time::sleep(
-                                                std::time::Duration::from_millis(400),
-                                            )
-                                            .await;
-                                        }
-                                    }
-                                }
-                                if let Some(error) = last_error {
-                                    log::warn!("auto accept failed: {error}");
-                                }
-                            });
+                            trigger_ready_check_accept(&handle, *epoch, *seq);
                         }
                         seraphine_core::SessionEvent::Lcu {
                             epoch,
@@ -2764,7 +3093,20 @@ fn main() {
                             data,
                             ..
                         } if uri.ends_with("gameflow-phase") => {
-                            match data.as_str() {
+                            let phase_name = data.as_str();
+                            {
+                                let state = handle.state::<AppState>();
+                                if phase_name != Some("ReadyCheck") {
+                                    state.ready_check_handled.store(false, Ordering::SeqCst);
+                                }
+                                if !matches!(
+                                    phase_name,
+                                    Some("EndOfGame" | "PreEndOfGame" | "WaitingForStats")
+                                ) {
+                                    state.play_again_handled.store(false, Ordering::SeqCst);
+                                }
+                            }
+                            match phase_name {
                                 Some("ChampSelect") => {
                                     automation::begin(&handle, *epoch, *seq);
                                     let config =
@@ -2783,6 +3125,16 @@ fn main() {
                                     if config.functions.enable_auto_reconnect {
                                         spawn_auto_reconnect(handle.clone());
                                     }
+                                }
+                                Some("PreEndOfGame") => {
+                                    automation::reset(&handle);
+                                    hide_opgg_window(&handle);
+                                    trigger_pre_end_advance(&handle);
+                                }
+                                Some("EndOfGame") => {
+                                    automation::reset(&handle);
+                                    hide_opgg_window(&handle);
+                                    trigger_auto_play_again(&handle, *epoch, *seq);
                                 }
                                 Some(_) => {
                                     automation::reset(&handle);
@@ -2830,8 +3182,29 @@ fn main() {
                         .lcu_get_fresh("/lol-gameflow/v1/gameflow-phase")
                         .await
                         .unwrap_or(Value::Null);
-                    if phase.as_str() != Some("ChampSelect") {
-                        continue;
+                    match phase.as_str() {
+                        Some("ReadyCheck") => {
+                            trigger_ready_check_accept(&automation_poll, status.epoch, 0);
+                            continue;
+                        }
+                        Some("PreEndOfGame") => {
+                            trigger_pre_end_advance(&automation_poll);
+                            continue;
+                        }
+                        Some("EndOfGame") => {
+                            trigger_auto_play_again(&automation_poll, status.epoch, 0);
+                            continue;
+                        }
+                        Some("ChampSelect") => {}
+                        _ => {
+                            if !state.ready_check_running.load(Ordering::SeqCst) {
+                                state.ready_check_handled.store(false, Ordering::SeqCst);
+                            }
+                            if !state.play_again_running.load(Ordering::SeqCst) {
+                                state.play_again_handled.store(false, Ordering::SeqCst);
+                            }
+                            continue;
+                        }
                     }
                     let config = state.config.snapshot().await;
                     if config.functions.auto_show_opgg {
@@ -3010,6 +3383,87 @@ mod tests {
         assert!(flag.load(Ordering::SeqCst));
         drop(guard);
         assert!(!flag.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn pre_end_sequence_names_are_plain_and_complete_paths_stay_on_the_prefix() {
+        // Mirrors the allowlist rule in seraphine-core: only a single plain
+        // sequence name is appended to the completion prefix.
+        for name in ["honor-vote", "challenge-level-up-celebration", "missions-celebration", "ranked-celebration", "a_b"] {
+            assert!(
+                !name.is_empty()
+                    && name
+                        .chars()
+                        .all(|character| character.is_ascii_alphanumeric() || character == '-' || character == '_'),
+                "{name} should be a valid sequence name"
+            );
+        }
+        for name in ["", "../x", "a/b", "honor vote"] {
+            assert!(
+                !(!name.is_empty()
+                    && name
+                        .chars()
+                        .all(|character| character.is_ascii_alphanumeric() || character == '-' || character == '_')),
+                "{name} must be rejected"
+            );
+        }
+        assert!(format!("{PRE_END_COMPLETE_PREFIX}honor-vote")
+            .starts_with("/lol-pre-end-of-game/v1/complete/"));
+    }
+
+    #[test]
+    fn auto_play_again_runs_only_on_end_of_game() {
+        assert!(auto_play_again_phase("EndOfGame"));
+        for phase in [
+            "",
+            "None",
+            "WaitingForStats",
+            "PreEndOfGame",
+            "Lobby",
+            "Matchmaking",
+            "ReadyCheck",
+            "ChampSelect",
+            "InProgress",
+            "Reconnect",
+        ] {
+            assert!(
+                !auto_play_again_phase(phase),
+                "{phase} must not auto return to room"
+            );
+        }
+    }
+
+    #[test]
+    fn ready_check_prefers_team_builder_for_tft_and_matchmaking_otherwise() {
+        assert_eq!(
+            ready_check_accept_paths(true),
+            [
+                "/lol-lobby-team-builder/v1/ready-check/accept",
+                "/lol-matchmaking/v1/ready-check/accept"
+            ]
+        );
+        assert_eq!(
+            ready_check_accept_paths(false),
+            [
+                "/lol-matchmaking/v1/ready-check/accept",
+                "/lol-lobby-team-builder/v1/ready-check/accept"
+            ]
+        );
+    }
+
+    #[test]
+    fn tft_session_detection_reads_gameflow_queue() {
+        assert!(is_tft_session(&json!({
+            "gameData": {"queue": {"gameMode": "TFT", "type": "RANKED_TFT", "id": 1100}}
+        })));
+        assert!(is_tft_session(&json!({
+            "gameData": {"queue": {"gameMode": "TFT", "type": "NORMAL_TFT"}}
+        })));
+        assert!(!is_tft_session(&json!({
+            "gameData": {"queue": {"gameMode": "KIWI", "type": "KIWI", "id": 2400}}
+        })));
+        assert!(!is_tft_session(&json!({})));
+        assert!(!is_tft_session(&Value::Null));
     }
 
     #[test]

@@ -3576,7 +3576,7 @@ dependencies = [
 
 [[package]]
 name = "seraphine-app"
-version = "2.2.4"
+version = "2.2.5"
 dependencies = [
  "humantime",
  "log",

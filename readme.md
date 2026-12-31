@@ -1,6 +1,6 @@
 # Seraphine Rust
 
-简体中文 · Windows 10/11 x64 · **v2.2.4**
+简体中文 · Windows 10/11 x64 · **v2.2.5**
 
 > 英雄联盟战绩查询与辅助工具：Rust / Tauri 2 重写，支持国服 HN1、OP.GG、云顶之弈（TFT）、极地大乱斗（ARAM）、实时对局信息与自动化。启动更快、内存更低，写操作带允许清单、阶段校验与读回确认。
 
@@ -20,6 +20,12 @@
 - **双源分发**：GitHub 负责构建与签名，Gitee 提供国内下载与更新；更新检查 Gitee 优先、GitHub 回退。
 - **安装包**：NSIS 自动更新包（约 **5.15 MiB**）与全中文 Inno Setup 安装包（约 **6.78 MiB**），两者都自带主题素材。
 - **许可**：MIT；安装包内含中文用户协议。
+
+## 2.2.5 更新
+
+- **管理员权限**：修复嵌入清单的 XML 声明前多出空格导致 Windows 忽略 `requireAdministrator` 的问题；程序启动时若检测到未提权，会自动通过 `runas` 重新拉起（UAC 拒绝时以普通权限继续运行）。
+- **对局结束自动返回房间**：自动完成 `PreEndOfGame` 的结算画面序列（荣誉、升级、任务、排位庆祝）后调用 `play-again` 回到房间，可在「游戏功能」中关闭（默认开启）。
+- **云顶之弈自动接受**：`ReadyCheck` 时识别 TFT/团队构筑队列，优先调用 team-builder 接受接口并回退 matchmaking。
 
 ## 2.2.4 更新
 
@@ -111,8 +117,9 @@
 
 ### 自动化与游戏功能
 
-- 自动接受对局；事件驱动 + 1 秒兜底轮询，漏事件也能补上。
+- 自动接受对局（含云顶之弈 / 团队构筑队列）；事件驱动 + 1 秒兜底轮询，漏事件也能补上。
 - 自动禁用：在 `BAN_PICK` 第一秒执行两步 PATCH；客户端会静默丢弃 `PLANNING` 阶段的 ban。
+- 对局结束自动返回房间：自动完成赛后结算画面序列后调用 `play-again` 回到房间，可在「游戏功能」中开关（默认开启）。
 - 自动选用、自动设置分路召唤师技能、接受换位/交易。
 - 每局 nonce、请求哈希、读回确认、`OutcomeUnknown` 阻断与 30 天写守卫。
 - 一键锁定游戏设置、观战、重连、重启客户端、一键修复客户端窗口与无限加载（仅在赛后阶段尝试返回大厅，避免误触排队/选人；其他阶段只修窗口）。
@@ -136,10 +143,10 @@
 | 渠道 | 安装包 | 说明 |
 | --- | --- | --- |
 | **在线安装器（推荐）** | [SeraphineRust-Online-Installer.exe](https://gitee.com/wxbns/seraphine-rust/raw/main/installer/online/SeraphineRust-Online-Installer.exe) · [GitHub](https://github.com/Mcloud136/Seraphine-rust/raw/main/installer/online/SeraphineRust-Online-Installer.exe) | 约 1 MB，运行后自动下载并启动最新版中文安装包；仅需下载一次 |
-| Gitee（离线包） | [SeraphineRust-2.2.4-setup-zh.exe](https://gitee.com/wxbns/seraphine-rust/releases/download/v2.2.4/SeraphineRust-2.2.4-setup-zh.exe) | 全中文 Inno Setup 向导，适合首次安装 |
-| Gitee | [v2.2.4 Release](https://gitee.com/wxbns/seraphine-rust/releases/tag/v2.2.4) | 中文包、NSIS、签名与 ARAM 数据 |
-| GitHub | [Seraphine.Rust_2.2.4_x64-setup.exe](https://github.com/Mcloud136/Seraphine-rust/releases/download/v2.2.4/Seraphine.Rust_2.2.4_x64-setup.exe) | NSIS 自动更新包，与更新器下载的是同一个 |
-| GitHub | [v2.2.4 Release](https://github.com/Mcloud136/Seraphine-rust/releases/tag/v2.2.4) | 全部构建产物与源码 |
+| Gitee（离线包） | [SeraphineRust-2.2.5-setup-zh.exe](https://gitee.com/wxbns/seraphine-rust/releases/download/v2.2.5/SeraphineRust-2.2.5-setup-zh.exe) | 全中文 Inno Setup 向导，适合首次安装 |
+| Gitee | [v2.2.5 Release](https://gitee.com/wxbns/seraphine-rust/releases/tag/v2.2.5) | 中文包、NSIS、签名与 ARAM 数据 |
+| GitHub | [Seraphine.Rust_2.2.5_x64-setup.exe](https://github.com/Mcloud136/Seraphine-rust/releases/download/v2.2.5/Seraphine.Rust_2.2.5_x64-setup.exe) | NSIS 自动更新包，与更新器下载的是同一个 |
+| GitHub | [v2.2.5 Release](https://github.com/Mcloud136/Seraphine-rust/releases/tag/v2.2.5) | 全部构建产物与源码 |
 | 最新版 | [Releases / latest](https://github.com/Mcloud136/Seraphine-rust/releases/latest) | 始终指向当前最新版本 |
 
 安装前请确认已安装 **Microsoft Edge WebView2 Runtime**（Windows 10/11 通常已自带；缺失时安装程序会提示）。两种安装包统一安装到：
@@ -211,7 +218,7 @@ cargo test --release --workspace
 
 ```text
 cd ..
-set SERAPHINE_INSTALLER_VERSION=2.2.4
+set SERAPHINE_INSTALLER_VERSION=2.2.5
 "C:\Program Files\Inno Setup 7\ISCC.exe" installer\seraphine-rust.iss
 ```
 
